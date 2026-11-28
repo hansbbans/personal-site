@@ -3,6 +3,9 @@ import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, sandTexture, checkerTexture } from './track.js';
 import { mulberry32, makeNoise2D, fbm, smoothstep, lerp, makeCanvas, TAU } from './util.js';
+import { buildCrowd } from './crowd.js';
+import { buildSpeedway, SPEEDWAY_BAND } from './speedway.js';
+import { PIT_S } from './course.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const FONT = '"Arial Rounded MT Bold", "Avenir Next", "Helvetica Neue", Arial, sans-serif';
@@ -95,6 +98,12 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
     bz0 = Math.min(bz0, p.z); bz1 = Math.max(bz1, p.z);
   }
   const centre = { x: (bx0 + bx1) / 2, z: (bz0 + bz1) / 2 };
+  // +1 if the outside of the loop is left of the road at s, else -1
+  const outside = (s) => {
+    track.sample(s, F);
+    return F.side.x * (F.pos.x - centre.x) + F.side.z * (F.pos.z - centre.z) > 0 ? 1 : -1;
+  };
+  const speedway = !!theme.speedway;
 
   // ------------------------------------------------------------ ground maths
   const n = track.n;
@@ -124,7 +133,7 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
   const natural = (x, z) => {
     const r = Math.hypot(x - centre.x, z - centre.z);
     return (
-      fbm(noise, x * 0.0035, z * 0.0035, 4) * 16 +
+      fbm(noise, x * 0.0035, z * 0.0035, 4) * 16 * (theme.hills ?? 1) +
       fbm(noise, x * 0.021 + 40, z * 0.021, 2) * 1.3 +
       smoothstep(560, 1250, r) * 120 - 3
     );
@@ -204,7 +213,7 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
     }
     let placed = 0, tries = 0;
     // a couple of big ones inside the loop, if there is room
-    const spots = [[centre.x - 20, centre.z - 10, 34, 46], [centre.x + 35, centre.z + 70, 22, 30]].filter(([x, z, R]) => nearest(x, z).d > R + 45);
+    const spots = speedway ? [] : [[centre.x - 20, centre.z - 10, 34, 46], [centre.x + 35, centre.z + 70, 22, 30]].filter(([x, z, R]) => nearest(x, z).d > R + 45);
     while (placed < 34 && tries++ < 600) {
       const a = rnd() * TAU, r = 300 + rnd() * 900;
       const R = 30 + rnd() * 75, H = 45 + rnd() * 110;
@@ -252,6 +261,7 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
     const s = rnd() * track.length;
     const side = rnd() < 0.5 ? -1 : 1;
     const d = dMin + Math.pow(rnd(), 1.6) * (dMax - dMin);
+    if (speedway && side === outside(s) && d < SPEEDWAY_BAND) return false; // the stands are there
     track.sample(s, F);
     const x = F.pos.x + F.side.x * side * d, z = F.pos.z + F.side.z * side * d;
     if (nearest(x, z).d < dMin - 0.5) return false; // would land on another piece of track
@@ -261,7 +271,27 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
     return true;
   }
 
-  // plants: cacti in the desert, round trees in the meadow, pines in the snow
+  // Which way a sign beside the road at side (+1 left, -1 right) should face:
+  // back towards the cars coming, turned towards the road by k.
+  const faceOncoming = (f, side, k, out = new THREE.Vector3()) =>
+    out.set(-f.tan.x - f.side.x * side * k, 0, -f.tan.z - f.side.z * side * k).normalize();
+
+  // Arrow boards round the outside of each hairpin (built further down); worked
+  // out first so trees and rocks keep clear of them.
+  const boards = [];
+  for (const h of track.hairpins()) {
+    const left = h.turn > 0, side = left ? -1 : 1; // the outside of the bend
+    for (let s = h.s0 - 12; s <= h.s1 + 2; s += 6.5) {
+      track.sample(s, F);
+      const pos = F.pos.clone().addScaledVector(F.side, side * (ROAD_HALF + 5.4));
+      pos.y = surfaceY(pos.x, pos.z) - 0.1;
+      const n = faceOncoming(F, side, 0.45);
+      boards.push({ pos, rotY: Math.atan2(n.x, n.z), left });
+    }
+  }
+  keepOut = [...keepOut, ...boards.map((b) => ({ x: b.pos.x, z: b.pos.z, r: 4.5 }))];
+
+  // plants: cacti in the desert, round trees everywhere else
   {
     let geo;
     if (theme.plant === 'cactus') {
@@ -355,8 +385,42 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
     mesh.castShadow = true;
   }
 
+  // red and white arrow boards round the outside of each hairpin, pointing the
+  // way the road goes
+  if (boards.length) {
+    const arrow = (left) => {
+      const c = makeCanvas(256, 160), ctx = c.getContext('2d');
+      ctx.fillStyle = '#e2362b';
+      ctx.fillRect(0, 0, 256, 160);
+      ctx.fillStyle = '#ffffff';
+      for (const dx of [-46, 46]) {
+        const x = 128 + dx, k = left ? -1 : 1;
+        ctx.beginPath();
+        ctx.moveTo(x - 30 * k, 18); ctx.lineTo(x + 6 * k, 18); ctx.lineTo(x + 44 * k, 80);
+        ctx.lineTo(x + 6 * k, 142); ctx.lineTo(x - 30 * k, 142); ctx.lineTo(x + 8 * k, 80);
+        ctx.closePath();
+        ctx.fill();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      return tex;
+    };
+    const white = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.6 });
+    const boardGeo = new THREE.BoxGeometry(2.6, 1.6, 0.14).translate(0, 1.85, 0);
+    const put = (list) => (o, i) => { o.position.copy(list[i].pos); o.rotation.y = list[i].rotY; };
+    for (const left of [true, false]) {
+      const these = boards.filter((b) => b.left === left);
+      if (!these.length) continue;
+      const face = new THREE.MeshStandardMaterial({ map: arrow(left), roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.12 });
+      face.emissiveMap = face.map;
+      scatter(boardGeo, [white, white, white, white, face, white], these.length, put(these), { shadow: true });
+    }
+    scatter(new THREE.BoxGeometry(0.14, 1.2, 0.14).translate(0, 0.6, 0), white, boards.length, put(boards));
+  }
+
   // ------------------------------------------------------------ grandstands
-  const crowd = { base: [], phase: [], amp: [] };
+  const seats = []; // x, y, z of everyone in the stands
   {
     const concrete = new THREE.MeshStandardMaterial({ color: 0xd9d2c6, roughness: 0.9 });
     const roofs = ['#e2362b', '#2f7fe6', '#f5b81f'].map((h) => new THREE.MeshStandardMaterial({ color: h, roughness: 0.55 }));
@@ -366,6 +430,7 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
     const local = new THREE.Vector3();
     for (const s of [-34, -6, 34, 62]) {
       for (const sideSign of [1, -1]) {
+        if (speedway && sideSign === outside(s)) continue; // the long stands run round the outside
         track.sample(s, F);
         const zAxis = F.side.clone().multiplyScalar(-sideSign); // faces the road
         const xAxis = new THREE.Vector3().crossVectors(Y, zAxis).normalize();
@@ -397,42 +462,30 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
         }
         scene.add(g);
         g.updateMatrixWorld(true);
+        const yaw = Math.atan2(zAxis.x, zAxis.z);
         for (let t = 0; t < TIERS; t++) {
           for (let x = -WIDTH / 2 + 0.7; x < WIDTH / 2 - 0.5; x += 0.82) {
             if (rnd() < 0.08) continue;
             local.set(x + (rnd() - 0.5) * 0.2, base + RISE * (t + 1), -t * RUN + 0.1).applyMatrix4(g.matrixWorld);
-            crowd.base.push(local.x, local.y, local.z);
-            crowd.phase.push(rnd() * TAU);
-            crowd.amp.push(0.5 + rnd());
+            seats.push(local.x, local.y, local.z, yaw);
           }
         }
       }
     }
-    const count = crowd.phase.length;
-    const bodyGeo = new THREE.CapsuleGeometry(0.24, 0.42, 3, 8).translate(0, 0.45, 0);
-    const headGeo = new THREE.SphereGeometry(0.19, 10, 8).translate(0, 1.05, 0);
-    const mat = () => new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
-    const bodies = new THREE.InstancedMesh(bodyGeo, mat(), count);
-    const heads = new THREE.InstancedMesh(headGeo, mat(), count);
-    const shirts = ['#ff5a4f', '#2f8cff', '#ffd21f', '#27c9a0', '#ff7a1a', '#8b44e0', '#ffffff', '#ff3d7f', '#39c24f'];
-    const skins = ['#f2c9a0', '#d9a273', '#a86d44', '#7a4a2b', '#f7d9bb'];
-    const c = new THREE.Color();
-    const m = new THREE.Matrix4();
-    for (let i = 0; i < count; i++) {
-      m.makeTranslation(crowd.base[i * 3], crowd.base[i * 3 + 1], crowd.base[i * 3 + 2]);
-      bodies.setMatrixAt(i, m);
-      heads.setMatrixAt(i, m);
-      bodies.setColorAt(i, c.set(shirts[Math.floor(rnd() * shirts.length)]));
-      heads.setColorAt(i, c.set(skins[Math.floor(rnd() * skins.length)]));
-    }
-    bodies.frustumCulled = heads.frustumCulled = false;
-    scene.add(bodies, heads);
-    crowd.bodies = bodies;
-    crowd.heads = heads;
-    crowd.count = count;
     track.sample(14, F);
     world.standPos = F.pos.clone();
   }
+
+  // ------------------------------------------------------------ speedway
+  // stands, wall and fence all the way round the outside, open at the pit lane
+  let oval = null;
+  if (speedway) {
+    oval = buildSpeedway(scene, track, { outside, gaps: [[PIT_S - 26, PIT_S + 26]], rnd });
+    for (const v of oval.spots) seats.push(v);
+    world.crowdEverywhere = true;
+  }
+  const crowd = buildCrowd(scene, seats, rnd, { winter: !!theme.snow });
+  world.crowdCount = crowd.count;
 
   // ------------------------------------------------------------ start gantry
   {
@@ -541,10 +594,11 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
       tex.anisotropy = 8;
       const face = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
       const curv = track.curvatureAt(s);
-      const side = curv > 0 ? -1 : 1; // outside of the bend
+      // outside of the bend; on the speedway the stands are there, so inside
+      const side = speedway ? -outside(s) : curv > 0 ? -1 : 1;
       track.sample(s, F);
       const pos = F.pos.clone().addScaledVector(F.side, side * (ROAD_HALF + 17));
-      const zAxis = F.tan.clone().multiplyScalar(-1).addScaledVector(F.side, -side * 0.55).setY(0).normalize();
+      const zAxis = faceOncoming(F, side, 0.55);
       const xAxis = new THREE.Vector3().crossVectors(Y, zAxis).normalize();
       const g = new THREE.Group();
       pos.y = surfaceY(pos.x, pos.z) - 0.5;
@@ -626,25 +680,13 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
   }
 
   // ------------------------------------------------------------ per-frame
-  let crowdClock = 0;
   world.update = (dt, t, excite) => {
     for (const b of balloons) {
       b.g.position.y = b.y + Math.sin(t * 0.25 + b.ph) * 5;
       b.g.rotation.y = t * 0.03 + b.ph;
     }
-    crowdClock += dt;
-    if (crowdClock > 1 / 30) {
-      crowdClock = 0;
-      const A = crowd.bodies.instanceMatrix.array, B = crowd.heads.instanceMatrix.array;
-      const speed = 5 + excite * 7, height = 0.1 + excite * 0.42;
-      for (let i = 0; i < crowd.count; i++) {
-        const y = crowd.base[i * 3 + 1] + Math.abs(Math.sin(t * speed * (0.7 + crowd.amp[i] * 0.3) + crowd.phase[i])) * height * crowd.amp[i];
-        A[i * 16 + 13] = y;
-        B[i * 16 + 13] = y;
-      }
-      crowd.bodies.instanceMatrix.needsUpdate = true;
-      crowd.heads.instanceMatrix.needsUpdate = true;
-    }
+    crowd.update(dt, excite);
+    if (oval) oval.update(dt);
   };
 
   return world;

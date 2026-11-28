@@ -198,4 +198,20 @@ export class AudioSys {
     this.tone(1568, 0.25, 0.16, 'sine', when);
     this.tone(2093, 0.3, 0.1, 'sine', when + 0.05);
   }
+  // tree branch snapping off in the snow: crisp woody crack
+  branchSnap() {
+    this.noiseBurst({ dur: 0.22, vol: 0.3, f0: 900, f1: 2400, f2: 420, q: 1.8, attack: 0.003 });
+    this.tone(210, 0.11, 0.2, 'sawtooth');
+  }
+  // snow-covered branch hitting the asphalt: soft heavy thud
+  branchThud() {
+    this.noiseBurst({ dur: 0.36, vol: 0.32, f0: 160, f1: 420, f2: 80, q: 0.8, attack: 0.005 });
+    this.tone(86, 0.22, 0.28, 'triangle');
+  }
+  // rolling over the fallen branch: double ba-bump like a speed bump
+  speedBump() {
+    this.noiseBurst({ dur: 0.26, vol: 0.28, f0: 260, f1: 720, f2: 140, q: 0.9, attack: 0.004 });
+    this.tone(125, 0.13, 0.28, 'triangle', 0);
+    this.tone(102, 0.15, 0.24, 'triangle', 0.095);
+  }
 }

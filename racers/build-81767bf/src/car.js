@@ -666,6 +666,7 @@ export class Car {
     this.roll = 0;
     this.stretch = 0;
     this.hopT = -1;
+    this.bumpT = -1;
     this.phase = index * 1.618;
     this.mood = 'calm';
     this.face = { gx: 0, gy: 0, lid: 0.1, brow: 0, wide: 0, happy: 0 };
@@ -709,6 +710,11 @@ export class Car {
     this.hopT = 0;
   }
 
+  // snappy speed-bump jolt when rolling over a fallen branch
+  bump() {
+    this.bumpT = 0;
+  }
+
   setMood(m) {
     this.mood = MOODS[m] ? m : 'calm';
   }
@@ -747,6 +753,17 @@ export class Car {
       } else if (k < 1.5) {
         squash = Math.sin((k - 1) * 2 * Math.PI) * 0.09;
       } else this.hopT = -1;
+    }
+    if (this.bumpT >= 0) {
+      this.bumpT += dt;
+      const k = this.bumpT / 0.38;
+      if (k < 1) {
+        // front axle kicks nose up, rear axle kicks tail up, then settles
+        hopY += Math.sin(k * Math.PI) * 0.34;
+        pitch -= Math.sin(k * Math.PI * 2) * 0.14 * (1 - k * 0.4);
+        roll += Math.sin(k * Math.PI * 3) * 0.06 * (1 - k);
+        squash += Math.max(0, -Math.sin(k * Math.PI * 2)) * 0.06;
+      } else this.bumpT = -1;
     }
     this.chassis.position.y = heave + hopY;
     this.chassis.rotation.set(pitch, 0, roll);
