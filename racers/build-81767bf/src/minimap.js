@@ -34,6 +34,7 @@ export class Minimap {
       z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z);
     }
     this.box = { x0, x1, z0, z1 };
+    this.gap = track.closestApproach(); // a hairpin's legs: draw the road thin enough to keep them apart
     this.W = this.H = 0; // lay out again on the next draw
   }
 
@@ -65,6 +66,7 @@ export class Minimap {
     const g = this.base.getContext('2d');
     const u = this.size / 110; // u: one "pixel" at the 110px design width
     const t = this.track;
+    const r = Math.min(1, (this.gap * this.k * 0.72) / (9 * u)); // road outline at most 72% of the gap
     g.clearRect(0, 0, this.W, this.H);
     g.beginPath();
     for (let i = 0; i <= t.n; i += 4) {
@@ -76,13 +78,13 @@ export class Minimap {
     g.closePath();
     g.lineJoin = g.lineCap = 'round';
     g.strokeStyle = '#1a1220';
-    g.lineWidth = 9 * u;
+    g.lineWidth = 9 * u * r;
     g.stroke();
     g.strokeStyle = '#5b5763';
-    g.lineWidth = 5.5 * u;
+    g.lineWidth = 5.5 * u * r;
     g.stroke();
     g.strokeStyle = 'rgba(255,255,255,0.35)';
-    g.lineWidth = 0.9 * u;
+    g.lineWidth = 0.9 * u * r;
     g.setLineDash([3 * u, 3 * u]);
     g.stroke();
     g.setLineDash([]);
@@ -118,6 +120,20 @@ export class Minimap {
     for (const w of this.course.walls || []) {
       across(w.s, 48, 4.2 * u, '#1a1220');
       across(w.s, 40, 2.6 * u, '#ff5a4f');
+    }
+    for (const br of this.course.branches || []) {
+      t.sample(br.s, f);
+      const [ax, ay] = this._xy(f.pos.x + f.side.x * br.side * 44, f.pos.z + f.side.z * br.side * 44);
+      const [bx, by] = this._xy(f.pos.x, f.pos.z);
+      g.beginPath();
+      g.moveTo(ax, ay);
+      g.lineTo(bx, by);
+      g.strokeStyle = '#1a1220';
+      g.lineWidth = 4.2 * u;
+      g.stroke();
+      g.strokeStyle = '#2d804f';
+      g.lineWidth = 2.4 * u;
+      g.stroke();
     }
 
     // the ramp: an orange dot where it sits (it's only two lanes wide)

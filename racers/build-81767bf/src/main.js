@@ -8,11 +8,11 @@ import { Track, laneOffset, buildCourse } from './track.js';
 import { TRACKS, THEMES, trackById } from './tracks.js';
 import { Minimap } from './minimap.js';
 import { buildSky, buildWorld } from './world.js';
-import { FoamWall, PitBox, PIT_LAT } from './props.js';
+import { FoamWall, PitBox, GoldRing, FallingBranch, PIT_LAT } from './props.js';
 import { Car, CAR_SPECS } from './car.js';
 import { Race, PLAYER_VMAX, BOOST_V, START_S } from './race.js';
 import { AudioSys } from './audio.js';
-import { Particles, Confetti } from './effects.js';
+import { Particles, Confetti, Snowfall } from './effects.js';
 import { clamp, lerp, damp, smoothstep, ordinalSuffix } from './util.js';
 
 const $ = (id) => document.getElementById(id);
@@ -108,22 +108,33 @@ function loadLevel(id) {
   const theme = THEMES[def.theme];
   group.add(t.buildMeshes(aniso, theme));
   const pitBox = def.course.pit ? new PitBox(t, def.course.pit) : null;
-  // keep cacti, trees and rocks out of the pit garage
+  const branches = (def.course.branches || []).map((b) => new FallingBranch(t, b));
+  // keep cacti, trees and rocks out of the pit garage and hero branch trees
   const keepOut = [];
   if (pitBox) {
     const f = t.sample(def.course.pit.s, Track.frame());
     const c = f.pos.clone().addScaledVector(f.side, PIT_LAT - 7);
     keepOut.push({ x: c.x, z: c.z, r: 24 });
   }
+  for (const b of branches) {
+    b.group.updateMatrixWorld(true);
+    const p = b.treePos(new THREE.Vector3());
+    keepOut.push({ x: p.x, z: p.z, r: 10 });
+  }
   const w = buildWorld(group, t, theme, { keepOut });
   const c = buildCourse(t, def.course, aniso);
   group.add(c.group);
   const walls = def.course.walls.map((wl) => new FoamWall(t, wl));
   for (const x of walls) group.add(x.group);
+  for (const b of branches) group.add(b.group);
   if (pitBox) group.add(pitBox.group);
+  const ring = def.course.ring ? new GoldRing(t, def.course.ring) : null;
+  if (ring) group.add(ring.group);
+  const snow = theme.snow ? new Snowfall() : null;
+  if (snow) group.add(snow.mesh);
   scene.add(group);
   sky.setTheme(theme);
-  level = { def, group, walls, pitBox };
+  level = { def, group, walls, branches, pitBox, ring, snow };
   track = t; world = w; course = c;
   if (minimap) minimap.setTrack(t, def.course);
   else minimap = new Minimap($('minimap'), t, def.course, CAR_SPECS);
@@ -169,6 +180,10 @@ const G = {
   mud: new Float32Array(N), // how muddy each car is, 0..1
   pitShow: false,
   pitLeaving: false,
+  ringLap: 0, // the lap the player last flew through the golden ring
+  ringAt: -1, // race time of the first ring, for the "press space" tip
+  usedBank: false,
+  bankShown: -1,
 };
 G.selLat = laneOffset(G.sel);
 
@@ -307,13 +322,14 @@ function drawThumb(cv, t) {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (const p of t.pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
   const k = (W * 0.76) / Math.max(x1 - x0, z1 - z0);
+  const r = Math.min(1, (t.closestApproach() * k * 0.72) / 15); // keep a hairpin's legs apart
   const X = (x) => W / 2 - (x - (x0 + x1) / 2) * k, Y = (z) => W / 2 - (z - (z0 + z1) / 2) * k;
   g.beginPath();
   for (let i = 0; i <= t.n; i += 6) { const p = t.pts[i % t.n]; i ? g.lineTo(X(p.x), Y(p.z)) : g.moveTo(X(p.x), Y(p.z)); }
   g.closePath();
   g.lineJoin = 'round';
-  g.strokeStyle = '#1a1220'; g.lineWidth = 15; g.stroke();
-  g.strokeStyle = '#ffffff'; g.lineWidth = 8; g.stroke();
+  g.strokeStyle = '#1a1220'; g.lineWidth = 15 * r; g.stroke();
+  g.strokeStyle = '#ffffff'; g.lineWidth = 8 * r; g.stroke();
   const p = t.pts[0];
   g.fillStyle = '#ef3b2d';
   g.beginPath(); g.arc(X(p.x), Y(p.z), 9, 0, Math.PI * 2); g.fill();
@@ -387,6 +403,11 @@ function startGrid() {
   show(ui.speedo, true);
   G.mud.fill(0);
   cars.forEach((c) => c.setMud(0));
+  if (level.ring) level.ring.reset(false);
+  G.ringLap = 0;
+  G.ringAt = -1;
+  G.usedBank = false;
+  syncBank();
   G.state = 'grid';
   G.t = 0;
   G.countStep = -1;
@@ -516,6 +537,7 @@ window.addEventListener('keydown', (e) => {
   else if (k >= '1' && k <= String(TRACKS.length)) chooseTrack(TRACKS[+k - 1].id);
   else if (k === 'ArrowLeft' || k === 'a' || k === 'A') { G.input.left = true; press('left'); }
   else if (k === 'ArrowRight' || k === 'd' || k === 'D') { G.input.right = true; press('right'); }
+  else if (k === ' ' && G.state === 'race') useBank();
   else if (k === 'Enter' || k === ' ') press('ok');
   else if (k === 'm' || k === 'M') toggleMute();
   syncPedals();
@@ -544,6 +566,33 @@ for (const [id, key] of [['btnUp', 'up'], ['btnDown', 'down'], ['btnLeft', 'left
   el.addEventListener('lostpointercapture', set(false));
   el.addEventListener('contextmenu', (e) => e.preventDefault());
 }
+// the golden boost button: spend a boost saved from the ring
+$('btnBoost').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  audio.ensure(N);
+  useBank();
+});
+$('btnBoost').addEventListener('contextmenu', (e) => e.preventDefault());
+function useBank() {
+  if (G.state !== 'race' || !G.race.useBoost()) return;
+  G.usedBank = true;
+  syncBank();
+}
+// the count on the boost button; pops when it changes
+function syncBank(pop = false) {
+  const n = G.race ? G.race.player.banked : 0;
+  if (n === G.bankShown && !pop) return;
+  G.bankShown = n;
+  const b = $('btnBoost');
+  $('bankNum').textContent = n;
+  b.classList.toggle('empty', n === 0);
+  if (pop) {
+    b.classList.remove('pop');
+    void b.offsetWidth;
+    b.classList.add('pop');
+  }
+}
+
 const tap = (id, fn) => $(id).addEventListener('click', (e) => { e.preventDefault(); audio.ensure(N); fn(); e.currentTarget.blur(); });
 tap('prev', () => press('left'));
 tap('next', () => press('right'));
@@ -599,8 +648,26 @@ function handleEvents() {
     if (e.type === 'boost' && isP) {
       audio.whoosh();
       audio.blip();
-      G.shake = Math.max(G.shake, 0.5);
-      if (G.state === 'race') banner('BOOST!');
+      G.shake = Math.max(G.shake, e.banked ? 0.7 : 0.5);
+      if (G.state === 'race') banner(e.banked ? 'SUPER BOOST!' : 'BOOST!');
+    } else if (e.type === 'ring' && isP) {
+      level.ring.collect();
+      G.ringLap = race.lapOf(e.car);
+      if (G.ringAt < 0) G.ringAt = race.time;
+      // gold sparkles fly off the rim, carried along with the car
+      level.ring.centre(V);
+      const q = level.ring.group.quaternion, r = level.def.course.ring.r;
+      for (let k = 0; k < 70; k++) {
+        const a = Math.random() * Math.PI * 2, u = 3 + Math.random() * 6;
+        V2.set(Math.cos(a) * r, Math.sin(a) * r, 0).applyQuaternion(q).add(V);
+        FWD.set(Math.cos(a) * u, Math.sin(a) * u, e.car.v * 0.6).applyQuaternion(q);
+        sparks.spawn(V2.x, V2.y, V2.z, FWD.x, FWD.y, FWD.z, 0.6 + Math.random() * 0.4, 0.35, 0.05, 3.0, 2.3, 0.6, 1, -6);
+      }
+      audio.ding();
+      audio.ding(0.12);
+      audio.cheer(1.5, 0.3);
+      if (G.state === 'race') banner('GOLD RING!');
+      syncBank(true);
     } else if (e.type === 'jump' && isP) {
       audio.cheer(1.8, 0.35);
       if (G.state === 'race') banner('WHEEE!');
@@ -645,11 +712,48 @@ function handleEvents() {
         G.shake = Math.max(G.shake, 0.35);
         if (G.state === 'race') { banner('SPLAT!'); mudOnScreen(); }
       }
+    } else if (e.type === 'branchFall') {
+      const bp = level.branches[e.branch.index];
+      audio.branchSnap();
+      if (bp) snowBurst(bp.treeTopWorld(V), 32, 2.2, 1.8);
+    } else if (e.type === 'branchLand') {
+      const bp = level.branches[e.branch.index];
+      audio.branchThud();
+      G.shake = Math.max(G.shake, 0.22);
+      if (bp) snowBurst(bp.roadMidWorld(V), 55, 3.6, 3.2);
+    } else if (e.type === 'branchBump') {
+      const bp = level.branches[e.branch.index];
+      car.bump();
+      if (bp) bp.bump();
+      if (near) snowBurst(car.worldPoint(0, 0.35, 0, V), 36, 1.8, 3.6);
+      if (isP) {
+        audio.speedBump();
+        G.shake = Math.max(G.shake, 0.45);
+        if (G.state === 'race') banner('BUMP!');
+      }
     } else if (e.type === 'pit' && isP) {
       startPit();
     }
   }
   race.events.length = 0;
+}
+
+// snow powder and pine needles thrown up when a branch snaps, lands, or gets bumped
+function snowBurst(centre, n, spread = 2, speed = 2.5) {
+  for (let k = 0; k < n; k++) {
+    const pine = Math.random() < 0.22;
+    const x = centre.x + (Math.random() - 0.5) * spread * 2;
+    const y = centre.y + Math.random() * 0.8;
+    const z = centre.z + (Math.random() - 0.5) * spread * 2;
+    const vx = (Math.random() - 0.5) * speed * 2.2;
+    const vy = (0.8 + Math.random() * 2.6) * (speed * 0.65);
+    const vz = (Math.random() - 0.5) * speed * 2.2;
+    if (pine) {
+      dust.spawn(x, y, z, vx, vy, vz, 0.55 + Math.random() * 0.4, 0.22, 0.32, 0.16, 0.38, 0.22, 0.95, -11);
+    } else {
+      dust.spawn(x, y, z, vx, vy, vz, 0.65 + Math.random() * 0.55, 0.45, 2.2, 0.94, 0.97, 1.0, 0.72, -3.5);
+    }
+  }
 }
 
 // brown gloop thrown up round a car
@@ -828,6 +932,7 @@ function updateFx(dt) {
   const px = (window.innerHeight * dpr) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
   dust.update(dt, px);
   sparks.update(dt, px);
+  if (level.snow) level.snow.update(G.time, camera.position, px);
 
   if (G.state === 'finish') {
     G.confettiAt -= dt;
@@ -886,7 +991,8 @@ function updateAudio() {
     e.set(rpm, throttle, vol, pan, pitch);
   }
   const dStand = camera.position.distanceTo(world.standPos);
-  const nearStand = 1 / (1 + (dStand / 90) ** 2);
+  // on the speedway there are people all the way round
+  const nearStand = world.crowdEverywhere ? 0.7 : 1 / (1 + (dStand / 90) ** 2);
   audio.setCrowd((G.state === 'finish' ? 0.2 : G.state === 'grid' || G.state === 'pit' ? 0.14 : 0.03) + nearStand * 0.16);
 }
 
@@ -921,13 +1027,19 @@ function updateHud(dt) {
   ui.speedFill.style.width = `${clamp(p.v / PLAYER_VMAX, 0, 1) * 100}%`;
   ui.speedNum.textContent = Math.round(p.v * 2.23694);
   ui.speedo.classList.toggle('boost', p.boostT > 0);
+  syncBank();
+  // the ring comes back for the next lap
+  if (level.ring && level.ring.state === 'off' && race.lapOf(p) > G.ringLap) level.ring.reset();
   // nudge a child who has let go of everything; early on, show how to steer
   if (G.input.left || G.input.right) G.steered = true;
   G.idle = !G.input.up && p.v < 32 ? G.idle + dt : 0;
   const steerTip = !G.steered && race.time > 2.5 && race.time < 9;
-  const tip = G.idle > 2.2 ? 'fast' : steerTip ? 'steer' : '';
+  const ringTip = p.banked > 0 && !G.usedBank && G.ringAt >= 0 && race.time - G.ringAt > 1.6 && race.time - G.ringAt < 7;
+  const tip = G.idle > 2.2 ? 'fast' : ringTip ? 'ring' : steerTip ? 'steer' : '';
   if (tip && tip !== G.tip) {
-    ui.hint.innerHTML = tip === 'fast' ? 'Hold <kbd>▲</kbd> to go fast!' : '<kbd>◀</kbd> <kbd>▶</kbd> to steer!';
+    ui.hint.innerHTML = tip === 'fast' ? 'Hold <kbd>▲</kbd> to go fast!'
+      : tip === 'ring' ? (isTouch ? 'Tap <kbd class="gold">BOOST</kbd> to zoom!' : 'Press <kbd class="gold">SPACE</kbd> to boost!')
+        : '<kbd>◀</kbd> <kbd>▶</kbd> to steer!';
   }
   G.tip = tip || G.tip;
   ui.hint.classList.toggle('on', !!tip);
@@ -939,6 +1051,7 @@ function update(dt) {
   if (G.autopilot) {
     if (G.state === 'select' && G.t > 0.5) startGrid();
     G.input.up = G.state === 'race' || G.state === 'grid';
+    if (G.state === 'race' && G.race.player.banked && G.race.player.boostT <= 0) useBank();
   }
   if (G.state === 'grid') updateGrid();
   if (G.race && (G.state === 'race' || G.state === 'finish')) {
@@ -968,6 +1081,8 @@ function update(dt) {
   }
   course.tick(dt);
   for (const w of level.walls) w.update(dt);
+  level.branches.forEach((b, k) => b.update(dt, G.time, G.race ? G.race.branches[k] : null));
+  if (level.ring) level.ring.update(dt, G.time);
   if (G.state === 'finish' && !G.finishPanel && G.t > 1.4) {
     G.finishPanel = true;
     show(ui.finish, true);

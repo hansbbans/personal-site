@@ -85,6 +85,46 @@ export class Track {
     return this.curv[i] * (1 - t) + this.curv[(i + 1) % n] * t;
   }
 
+  // How close (m) two separate bits of road come, at least 150 m apart along it.
+  closestApproach() {
+    if (this._gap === undefined) {
+      const P = this.pts, n = this.n;
+      let gap = Infinity;
+      for (let i = 0; i < n; i += 4) {
+        for (let j = i + 150; j < n - 150 + i && j < n; j += 4) gap = Math.min(gap, Math.hypot(P[i].x - P[j].x, P[i].z - P[j].z));
+      }
+      this._gap = gap;
+    }
+    return this._gap;
+  }
+
+  // The hairpins: bends tighter than 60 m that turn the road round (more than
+  // 120 degrees inside the tight part; Zig-Zag's measure about 155, no other
+  // bend on any track more than about 55). { s0, s1 (s1 > s0, even across the line), turn (radians, + = left), tight (1/m) }.
+  hairpins() {
+    const n = this.n, tight = (i) => Math.abs(this.curv[i % n]) > 1 / 60;
+    // start the scan somewhere straight, so a hairpin across s = 0 stays whole
+    let i0 = 0;
+    while (i0 < n && tight(i0)) i0++;
+    if (i0 === n) return [];
+    const out = [];
+    let cur = null;
+    for (let k = 1; k <= n; k++) {
+      const i = i0 + k;
+      if (tight(i)) {
+        const c = this.curv[i % n];
+        cur ||= { s0: (i % n) * this.ds, turn: 0, tight: 0, k0: k };
+        cur.turn += c * this.ds;
+        cur.tight = Math.max(cur.tight, Math.abs(c));
+        cur.s1 = cur.s0 + (k - cur.k0) * this.ds; // may run past the lap's end
+      } else if (cur) {
+        if (Math.abs(cur.turn) > (120 * Math.PI) / 180) out.push({ s0: cur.s0, s1: cur.s1, turn: cur.turn, tight: cur.tight });
+        cur = null;
+      }
+    }
+    return out.sort((a, b) => a.s0 - b.s0);
+  }
+
   // A ribbon following the track between lateral offsets a (left edge) and
   // b (right edge), a > b, with heights ya / yb above the road surface.
   strip(a, b, ya, yb, { s0 = 0, s1 = this.length, step = 2, vScale = 1 / 12 } = {}) {

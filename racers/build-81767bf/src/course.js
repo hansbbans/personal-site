@@ -21,6 +21,13 @@ export const PAD_HALF_W = 1.05;
 const RAMP_SHAPE = { len: 11, h: 1.5, lat: 0, halfW: LANE_W, edge: 0.15, catch: 0.65 };
 export const rampAt = (s) => ({ s, ...RAMP_SHAPE });
 
+// The golden ring hangs over the flight path, `ahead` metres past the ramp's
+// lip. y is its centre above the road, r its inner radius: a car flying off
+// the ramp at anything from 32 m/s to a full boost goes through it, and a car
+// that drove round the ramp passes underneath.
+const RING_SHAPE = { ahead: 15, y: 4.2, r: 3.2 };
+export const ringFor = (ramp) => ({ s: ramp.s + ramp.len + RING_SHAPE.ahead, lat: ramp.lat ?? 0, y: RING_SHAPE.y, r: RING_SHAPE.r });
+
 // Mud pits are just for fun: splashes and a muddy car, no change in speed.
 // Each covers three lanes on one side, or the middle four.
 export const MUD_LEN = 24;
@@ -35,11 +42,23 @@ export const WALL_T = 0.7; // thickness along the road
 // the player stops there on lap 2 for new wheels; the race waits for them.
 export const PIT_S = 135;
 
+// Falling tree branch on the snow track: drops from a roadside pine across one
+// half of the road as the player approaches. Driving over it acts like a speed
+// bump (little slowdown + hop); steering into the open half avoids it cleanly.
+export const BRANCH_TRIGGER = 115; // metres ahead of the branch when it snaps
+export const BRANCH_FALL_TIME = 0.6; // seconds to tumble onto the asphalt
+export const BRANCH_RESET_BEHIND = 220; // metres past before it resets for next lap
+const BRANCH_TIP = 0.4; // gap from the centre line so the opposite half is open
+export const branchAt = (s, side) => {
+  const halfW = (ROAD_HALF - BRANCH_TIP) / 2;
+  return { s, side, lat: side * (BRANCH_TIP + halfW), halfW };
+};
+
 // [distance along the lap in metres, lane] -> pad
 export const padsFrom = (list) => list.map(([s, lane]) => ({ s, lat: laneOffset(lane) }));
 
-export function makeCourse({ pads = [], ramp = null, walls = [], mud = [], pit = null } = {}) {
-  return { pads, ramp, walls, mud, pit, latMax: LAT_MAX };
+export function makeCourse({ pads = [], ramp = null, walls = [], mud = [], pit = null, branches = [] } = {}) {
+  return { pads, ramp, ring: ramp ? ringFor(ramp) : null, walls, mud, pit, branches, latMax: LAT_MAX };
 }
 
 // Vroom Valley, the original desert circuit. Lanes alternate sides so reaching
@@ -68,4 +87,9 @@ export function rampHeight(ramp, s, lat = ramp ? ramp.lat ?? 0 : 0) {
 // Is a car at lateral offset lat inside mud pit m (lap distance sl)?
 export function inMud(m, sl, lat) {
   return sl >= m.s && sl <= m.s + m.len && Math.abs(lat - m.lat) < m.halfW - 0.2;
+}
+
+// Does a car at lateral offset lat hit fallen branch b?
+export function inBranch(b, lat) {
+  return Math.abs(lat - b.lat) < b.halfW + 0.45;
 }
