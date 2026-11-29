@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mulberry32, TAU } from './util.js';
 
 // Soft round sprites for dust, tyre smoke and exhaust sparks.
 export class Particles {
@@ -145,5 +146,88 @@ export class Confetti {
     }
     this.mesh.instanceMatrix.needsUpdate = true;
     this.active = alive;
+  }
+}
+
+// Falling snow wrapped around the camera in the vertex shader (zero CPU uploads
+// per frame). Flakes drift gently on a mountain breeze and fade near the box
+// edges and camera lens.
+export class Snowfall {
+  constructor(count = 2200) {
+    const W = 92, H = 38;
+    const rnd = mulberry32(2026);
+    const pos = new Float32Array(count * 3);
+    const seed = new Float32Array(count * 4);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = rnd() * W;
+      pos[i * 3 + 1] = rnd() * H;
+      pos[i * 3 + 2] = rnd() * W;
+      // fall speed (m/s), flake diameter (m), sway phase, sway amplitude (m)
+      seed[i * 4] = 2.6 + rnd() * 2.8;
+      seed[i * 4 + 1] = 0.16 + rnd() * 0.22;
+      seed[i * 4 + 2] = rnd() * TAU;
+      seed[i * 4 + 3] = 0.5 + rnd() * 1.1;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
+    this.uniforms = {
+      uTime: { value: 0 },
+      uCenter: { value: new THREE.Vector3() },
+      uBox: { value: new THREE.Vector3(W, H, W) },
+      uScale: { value: 600 },
+    };
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.uniforms,
+      vertexShader: /* glsl */ `
+        attribute vec4 aSeed;
+        uniform float uTime;
+        uniform vec3 uCenter;
+        uniform vec3 uBox;
+        uniform float uScale;
+        varying float vAlpha;
+        varying float vPhase;
+        void main() {
+          vec3 p = position;
+          p.y -= uTime * aSeed.x;
+          p.x += uTime * 1.5 + sin(uTime * 1.15 + aSeed.z) * aSeed.w;
+          p.z += uTime * 0.7 + cos(uTime * 0.95 + aSeed.z * 1.3) * aSeed.w;
+          vec3 rel = mod(p - uCenter + uBox * 0.5, uBox) - uBox * 0.5;
+          vec3 worldPos = uCenter + rel;
+          vec4 mv = modelViewMatrix * vec4(worldPos, 1.0);
+          gl_Position = projectionMatrix * mv;
+          float fx = 1.0 - smoothstep(uBox.x * 0.36, uBox.x * 0.5, abs(rel.x));
+          float fy = 1.0 - smoothstep(uBox.y * 0.36, uBox.y * 0.5, abs(rel.y));
+          float fz = 1.0 - smoothstep(uBox.z * 0.36, uBox.z * 0.5, abs(rel.z));
+          float fNear = smoothstep(1.4, 4.5, -mv.z);
+          vAlpha = fx * fy * fz * fNear * 0.92;
+          vPhase = aSeed.z + uTime * 0.6;
+          gl_PointSize = clamp(aSeed.y * uScale / max(0.5, -mv.z), 1.8, 22.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        varying float vAlpha;
+        varying float vPhase;
+        void main() {
+          if (vAlpha <= 0.01) discard;
+          vec2 q = gl_PointCoord - 0.5;
+          float r = length(q) * 2.0;
+          if (r > 1.0) discard;
+          float ang = atan(q.y, q.x) + vPhase;
+          float star = 0.86 + 0.14 * cos(ang * 6.0);
+          float a = smoothstep(1.0, 0.2, r / star);
+          float core = smoothstep(0.5, 0.0, r) * 0.3;
+          gl_FragColor = vec4(vec3(0.95, 0.98, 1.0), (a * 0.85 + core) * vAlpha);
+        }`,
+      transparent: true,
+      depthWrite: false,
+    });
+    this.mesh = new THREE.Points(g, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 3;
+  }
+  update(time, center, pxPerUnit) {
+    this.uniforms.uTime.value = time;
+    this.uniforms.uCenter.value.copy(center);
+    this.uniforms.uScale.value = pxPerUnit;
   }
 }

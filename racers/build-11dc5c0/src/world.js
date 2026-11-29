@@ -462,11 +462,12 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
         }
         scene.add(g);
         g.updateMatrixWorld(true);
+        const yaw = Math.atan2(zAxis.x, zAxis.z);
         for (let t = 0; t < TIERS; t++) {
           for (let x = -WIDTH / 2 + 0.7; x < WIDTH / 2 - 0.5; x += 0.82) {
             if (rnd() < 0.08) continue;
             local.set(x + (rnd() - 0.5) * 0.2, base + RISE * (t + 1), -t * RUN + 0.1).applyMatrix4(g.matrixWorld);
-            seats.push(local.x, local.y, local.z);
+            seats.push(local.x, local.y, local.z, yaw);
           }
         }
       }
@@ -483,7 +484,7 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
     for (const v of oval.spots) seats.push(v);
     world.crowdEverywhere = true;
   }
-  const crowd = buildCrowd(scene, seats, rnd);
+  const crowd = buildCrowd(scene, seats, rnd, { winter: !!theme.snow });
   world.crowdCount = crowd.count;
 
   // ------------------------------------------------------------ start gantry

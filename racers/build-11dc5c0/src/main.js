@@ -8,19 +8,19 @@ import { Track, laneOffset, buildCourse } from './track.js';
 import { TRACKS, THEMES, trackById } from './tracks.js';
 import { Minimap } from './minimap.js';
 import { buildSky, buildWorld } from './world.js';
-import { FoamWall, PitBox, GoldRing, PIT_LAT } from './props.js';
+import { FoamWall, PitBox, GoldRing, FallingBranch, PIT_LAT } from './props.js';
 import { Car, CAR_SPECS } from './car.js';
 import { Race, PLAYER_VMAX, BOOST_V, START_S } from './race.js';
-import { AudioSys } from './audio.js';
-import { Particles, Confetti } from './effects.js';
+import { AudioSys, musicLevel } from './audio.js';
+import { Particles, Confetti, Snowfall } from './effects.js';
 import { clamp, lerp, damp, smoothstep, ordinalSuffix } from './util.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const N = CAR_SPECS.length;
-// remembered between visits; ?track=heart&laps=3 in the address wins
+// remembered between visits; ?track=heart&laps=3&view=eyes in the address wins
 const saved = (() => { try { return JSON.parse(localStorage.getItem('vroom.options')) || {}; } catch { return {}; } })();
-const saveOptions = () => { try { localStorage.setItem('vroom.options', JSON.stringify({ track: G.trackId, laps: G.laps })); } catch {} };
+const saveOptions = () => { try { localStorage.setItem('vroom.options', JSON.stringify({ track: G.trackId, laps: G.laps, view: G.view })); } catch {} };
 
 // ------------------------------------------------------------------ renderer
 const canvas = $('game');
@@ -108,24 +108,33 @@ function loadLevel(id) {
   const theme = THEMES[def.theme];
   group.add(t.buildMeshes(aniso, theme));
   const pitBox = def.course.pit ? new PitBox(t, def.course.pit) : null;
-  // keep cacti, trees and rocks out of the pit garage
+  const branches = (def.course.branches || []).map((b) => new FallingBranch(t, b));
+  // keep cacti, trees and rocks out of the pit garage and hero branch trees
   const keepOut = [];
   if (pitBox) {
     const f = t.sample(def.course.pit.s, Track.frame());
     const c = f.pos.clone().addScaledVector(f.side, PIT_LAT - 7);
     keepOut.push({ x: c.x, z: c.z, r: 24 });
   }
+  for (const b of branches) {
+    b.group.updateMatrixWorld(true);
+    const p = b.treePos(new THREE.Vector3());
+    keepOut.push({ x: p.x, z: p.z, r: 10 });
+  }
   const w = buildWorld(group, t, theme, { keepOut });
   const c = buildCourse(t, def.course, aniso);
   group.add(c.group);
   const walls = def.course.walls.map((wl) => new FoamWall(t, wl));
   for (const x of walls) group.add(x.group);
+  for (const b of branches) group.add(b.group);
   if (pitBox) group.add(pitBox.group);
   const ring = def.course.ring ? new GoldRing(t, def.course.ring) : null;
   if (ring) group.add(ring.group);
+  const snow = theme.snow ? new Snowfall() : null;
+  if (snow) group.add(snow.mesh);
   scene.add(group);
   sky.setTheme(theme);
-  level = { def, group, walls, pitBox, ring };
+  level = { def, group, walls, branches, pitBox, ring, snow };
   track = t; world = w; course = c;
   if (minimap) minimap.setTrack(t, def.course);
   else minimap = new Minimap($('minimap'), t, def.course, CAR_SPECS);
@@ -168,6 +177,7 @@ const G = {
   selLat: 0,
   trackId: params.get('track') || saved.track || TRACKS[0].id,
   laps: [2, 3].includes(+params.get('laps')) ? +params.get('laps') : saved.laps === 3 ? 3 : 2,
+  view: (params.get('view') || saved.view) === 'eyes' ? 'eyes' : 'chase', // 'eyes' = race from inside the car
   mud: new Float32Array(N), // how muddy each car is, 0..1
   pitShow: false,
   pitLeaving: false,
@@ -175,6 +185,7 @@ const G = {
   ringAt: -1, // race time of the first ring, for the "press space" tip
   usedBank: false,
   bankShown: -1,
+  cockpitCar: null, // the car whose cabin is hidden because the camera is in it
 };
 G.selLat = laneOffset(G.sel);
 
@@ -203,8 +214,56 @@ function chasePose(out, s, lat, v, y = 0) {
   track.sample(s + 9, FB);
   out.look.copy(FB.pos).addScaledVector(FB.side, lat * 0.78);
   out.look.y += 1.0 + y * 0.55;
+  out.fov = speedFov(v, 54, 72);
+}
+
+// wider with speed, a kick more on a boost
+function speedFov(v, slow, fast) {
   const boost = clamp((v - PLAYER_VMAX) / (BOOST_V - PLAYER_VMAX), 0, 1);
-  out.fov = (lerp(54, 72, Math.pow(clamp(v / PLAYER_VMAX, 0, 1), 1.6)) + boost * 10) * Math.min(1.25, portraitWiden());
+  return (lerp(slow, fast, Math.pow(clamp(v / PLAYER_VMAX, 0, 1), 1.6)) + boost * 10) * Math.min(1.25, portraitWiden());
+}
+
+// Through the player's eyes: sit in the windshield, look down the hood. The
+// camera rides the car's frame, so it turns with the nose and tips on jumps,
+// but not the body's cartoon wobble (revving, bumps, squash), which judders.
+const EYE = { y: 1.24, z: 0.62 };
+function eyePoint(out) {
+  const car = cars[G.sel], [, sy, sz] = car.spec.scale;
+  return car.worldPoint(0, EYE.y * sy, EYE.z * sz, out);
+}
+function eyesPose(out, v) {
+  eyePoint(out.pos);
+  const [, sy, sz] = cars[G.sel].spec.scale;
+  cars[G.sel].worldPoint(0, EYE.y * sy - 1.1, EYE.z * sz + 30, out.look);
+  out.fov = speedFov(v, 62, 76);
+}
+const eyesOn = () => G.view === 'eyes';
+// true while the camera is following the player in the race (chase or eyes)
+const racingCam = () =>
+  G.state === 'race' || (G.state === 'pit' && !G.pitShow) || (G.state === 'grid' && G.t >= T_DOLLY);
+function racePose(out, s, lat, v, y) {
+  if (eyesOn()) eyesPose(out, v);
+  else chasePose(out, s, lat, v, y);
+}
+function toggleView() {
+  G.view = eyesOn() ? 'chase' : 'eyes';
+  saveOptions();
+  syncView();
+  // glide to the new spot; a swoop already under way just lands there instead
+  if (racingCam() && blendT >= 1) camBlend(0.45);
+}
+function syncView() {
+  const b = $('view');
+  b.textContent = eyesOn() ? '👀' : '🚗';
+  b.setAttribute('aria-pressed', String(eyesOn()));
+  b.setAttribute('aria-label', eyesOn() ? 'Watch from behind the car' : 'Race through the car’s eyes');
+}
+// hide the cabin of the car the camera is sitting in (null = none)
+function setCockpit(car) {
+  if (car === G.cockpitCar) return;
+  if (G.cockpitCar) G.cockpitCar.setCockpit(false);
+  if (car) car.setCockpit(true);
+  G.cockpitCar = car;
 }
 
 function updateCamera(dt) {
@@ -212,6 +271,7 @@ function updateCamera(dt) {
   const playerCar = cars[G.sel];
   const lat = laneOffset(G.sel);
   if (G.freeCam) {
+    setCockpit(null);
     camera.updateProjectionMatrix();
     return;
   }
@@ -238,7 +298,7 @@ function updateCamera(dt) {
       want.look.y += 0.72;
       want.fov = 44;
     } else {
-      chasePose(want, START_S, lat, 0);
+      racePose(want, START_S, lat, 0, 0);
     }
   } else if (G.state === 'pit' && G.pitShow) {
     level.pitBox.cameraPose(want, G.time);
@@ -246,7 +306,7 @@ function updateCamera(dt) {
     // the camera follows the player's steering and jumps, a touch behind
     G.camLat = damp(G.camLat, p.lat, 5, dt);
     G.camY = damp(G.camY, p.y, 9, dt);
-    chasePose(want, p.s, G.camLat, p.v, G.camY);
+    racePose(want, p.s, G.camLat, p.v, G.camY);
   } else if (G.state === 'finish') {
     G.orbit += dt * 0.42;
     const a = G.orbit, r = 7.4 * portraitWiden();
@@ -269,11 +329,14 @@ function updateCamera(dt) {
   camera.position.copy(cam.pos);
   if (G.state === 'race' && p) {
     G.shake = Math.max(0, G.shake - dt * 2.5);
-    const sh = Math.pow(clamp(p.v / PLAYER_VMAX, 0, 1.3), 3) * 0.035 + G.shake * 0.25;
+    const sh = (Math.pow(clamp(p.v / PLAYER_VMAX, 0, 1.3), 3) * 0.035 + G.shake * 0.25) * (eyesOn() ? 0.5 : 1);
     camera.position.x += (Math.random() - 0.5) * sh;
     camera.position.y += (Math.random() - 0.5) * sh;
   }
   camera.lookAt(cam.look);
+  // in eyes view, hide the player's cabin once the camera has flown into it
+  const inside = eyesOn() && racingCam() && cam.pos.distanceToSquared(eyePoint(V2)) < 2.5 * 2.5;
+  setCockpit(inside ? playerCar : null);
   if (Math.abs(camera.fov - cam.fov) > 0.01) {
     camera.fov = cam.fov;
     camera.updateProjectionMatrix();
@@ -372,6 +435,7 @@ function showSelect() {
   G.state = 'select';
   G.t = 0;
   G.race = null;
+  audio.stopMusic();
   G.selLat = laneOffset(G.sel);
   document.body.classList.remove('racing');
   show(ui.select, true); show(ui.hud, false); show(ui.count, false); show(ui.touch, false); show(ui.finish, false);
@@ -383,6 +447,7 @@ function showSelect() {
 function startGrid() {
   const prevState = G.state;
   audio.ensure(N);
+  audio.stopMusic();
   G.race = new Race({
     trackLength: track.length, laps: G.laps, pitLap: G.laps >= 3 ? 2 : 0, playerIndex: G.sel, count: N,
     seed: (Math.random() * 1e9) | 0, course: level.def.course,
@@ -430,6 +495,7 @@ function go() {
   show(ui.hud, true);
   ui.lapNum.textContent = '1';
   audio.cheer(2.6, 0.3);
+  audio.startMusic();
 }
 
 function finishRace() {
@@ -531,6 +597,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === ' ' && G.state === 'race') useBank();
   else if (k === 'Enter' || k === ' ') press('ok');
   else if (k === 'm' || k === 'M') toggleMute();
+  else if (k === 'v' || k === 'V') toggleView();
   syncPedals();
 });
 window.addEventListener('keyup', (e) => {
@@ -595,6 +662,8 @@ function toggleMute() {
   $('mute').textContent = audio.muted ? '🔇' : '🔊';
 }
 tap('mute', toggleMute);
+tap('view', toggleView);
+syncView();
 tap('laps2', () => chooseLaps(2));
 tap('laps3', () => chooseLaps(3));
 document.addEventListener('gesturestart', (e) => e.preventDefault());
@@ -703,11 +772,48 @@ function handleEvents() {
         G.shake = Math.max(G.shake, 0.35);
         if (G.state === 'race') { banner('SPLAT!'); mudOnScreen(); }
       }
+    } else if (e.type === 'branchFall') {
+      const bp = level.branches[e.branch.index];
+      audio.branchSnap();
+      if (bp) snowBurst(bp.treeTopWorld(V), 32, 2.2, 1.8);
+    } else if (e.type === 'branchLand') {
+      const bp = level.branches[e.branch.index];
+      audio.branchThud();
+      G.shake = Math.max(G.shake, 0.22);
+      if (bp) snowBurst(bp.roadMidWorld(V), 55, 3.6, 3.2);
+    } else if (e.type === 'branchBump') {
+      const bp = level.branches[e.branch.index];
+      car.bump();
+      if (bp) bp.bump();
+      if (near) snowBurst(car.worldPoint(0, 0.35, 0, V), 36, 1.8, 3.6);
+      if (isP) {
+        audio.speedBump();
+        G.shake = Math.max(G.shake, 0.45);
+        if (G.state === 'race') banner('BUMP!');
+      }
     } else if (e.type === 'pit' && isP) {
       startPit();
     }
   }
   race.events.length = 0;
+}
+
+// snow powder and pine needles thrown up when a branch snaps, lands, or gets bumped
+function snowBurst(centre, n, spread = 2, speed = 2.5) {
+  for (let k = 0; k < n; k++) {
+    const pine = Math.random() < 0.22;
+    const x = centre.x + (Math.random() - 0.5) * spread * 2;
+    const y = centre.y + Math.random() * 0.8;
+    const z = centre.z + (Math.random() - 0.5) * spread * 2;
+    const vx = (Math.random() - 0.5) * speed * 2.2;
+    const vy = (0.8 + Math.random() * 2.6) * (speed * 0.65);
+    const vz = (Math.random() - 0.5) * speed * 2.2;
+    if (pine) {
+      dust.spawn(x, y, z, vx, vy, vz, 0.55 + Math.random() * 0.4, 0.22, 0.32, 0.16, 0.38, 0.22, 0.95, -11);
+    } else {
+      dust.spawn(x, y, z, vx, vy, vz, 0.65 + Math.random() * 0.55, 0.45, 2.2, 0.94, 0.97, 1.0, 0.72, -3.5);
+    }
+  }
 }
 
 // brown gloop thrown up round a car
@@ -886,6 +992,7 @@ function updateFx(dt) {
   const px = (window.innerHeight * dpr) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
   dust.update(dt, px);
   sparks.update(dt, px);
+  if (level.snow) level.snow.update(G.time, camera.position, px);
 
   if (G.state === 'finish') {
     G.confettiAt -= dt;
@@ -946,6 +1053,7 @@ function updateAudio() {
   const dStand = camera.position.distanceTo(world.standPos);
   // on the speedway there are people all the way round
   const nearStand = world.crowdEverywhere ? 0.7 : 1 / (1 + (dStand / 90) ** 2);
+  audio.setMusicLevel(musicLevel(G.state));
   audio.setCrowd((G.state === 'finish' ? 0.2 : G.state === 'grid' || G.state === 'pit' ? 0.14 : 0.03) + nearStand * 0.16);
 }
 
@@ -1034,6 +1142,7 @@ function update(dt) {
   }
   course.tick(dt);
   for (const w of level.walls) w.update(dt);
+  level.branches.forEach((b, k) => b.update(dt, G.time, G.race ? G.race.branches[k] : null));
   if (level.ring) level.ring.update(dt, G.time);
   if (G.state === 'finish' && !G.finishPanel && G.t > 1.4) {
     G.finishPanel = true;

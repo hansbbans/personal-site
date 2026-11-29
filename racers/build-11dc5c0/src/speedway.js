@@ -217,6 +217,7 @@ export function buildSpeedway(scene, track, { outside, gaps = [], rnd }) {
     for (let s = s0 + 0.6; s < s1 - 0.6; s += 0.25) {
       const o = outside(s), bend = track.curvatureAt(s) * o;
       track.sample(s, F);
+      const yaw = Math.atan2(-F.side.x * o, -F.side.z * o);
       for (let t = 0; t < TIERS; t++) {
         const d = STAND_D + t * RUN + 0.45;
         // distance travelled along this tier: longer than the road's on the
@@ -226,7 +227,7 @@ export function buildSpeedway(scene, track, { outside, gaps = [], rnd }) {
           P.set(F.pos.x + F.side.x * o * d, F.pos.y + BASE + (t + 1) * RISE, F.pos.z + F.side.z * o * d);
           along[t] -= 0.85;
           if (rnd() < 0.07) continue; // the odd empty seat
-          spots.push(P.x + (rnd() - 0.5) * 0.2, P.y, P.z + (rnd() - 0.5) * 0.2);
+          spots.push(P.x + (rnd() - 0.5) * 0.2, P.y, P.z + (rnd() - 0.5) * 0.2, yaw);
         }
       }
     }
