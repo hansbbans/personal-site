@@ -5,7 +5,7 @@
 // in the middle of a straight that runs at least 120 m either way (grid,
 // grandstands, gantry and the pit box all sit on it). The road is a smooth
 // closed curve through the points.
-import { COURSE, makeCourse, padsFrom, rampAt, mudAt, PIT_S } from './course.js';
+import { COURSE, makeCourse, padsFrom, rampAt, mudAt, branchAt, PIT_S } from './course.js';
 
 const arc = (cx, cz, r, a0, a1, steps, y = () => 0) => {
   const out = [];
@@ -84,7 +84,7 @@ export const THEMES = {
     bushes: ['#ff6fa8', '#ffd23c', '#ffffff', '#c86bff'],
     fog: 0xd9e6e6, hemiGround: 0x6f9a4a,
   },
-  // a snowy mountain pass, with pine trees
+  // a snowy mountain pass, with pine trees and falling snow
   snow: {
     ground: ['#f4f7fb', '#dfe7f1', '#c9d5e4'],
     shoulder: 0xeef2f7,
@@ -93,6 +93,7 @@ export const THEMES = {
     rocks: ['#8e98a8', '#a3abb8', '#7c8696', '#b5bdc9'],
     bushes: ['#ffffff', '#e8eef6', '#cfe0d4'],
     fog: 0xe6ecf4, hemiGround: 0xb9c4d4,
+    snow: true,
   },
   // a big race track: grass infield, grandstands all round (see speedway.js)
   speedway: {
@@ -190,6 +191,7 @@ export const TRACKS = [
       ramp: rampAt(1150),
       walls: [{ s: 1340 }],
       mud: [mudAt(450, 'left'), mudAt(820, 'middle'), mudAt(1600, 'right')],
+      branches: [branchAt(745, -1), branchAt(1690, 1)],
       pit: { s: PIT_S },
     }),
   },

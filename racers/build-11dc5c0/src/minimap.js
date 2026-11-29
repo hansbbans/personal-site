@@ -121,6 +121,20 @@ export class Minimap {
       across(w.s, 48, 4.2 * u, '#1a1220');
       across(w.s, 40, 2.6 * u, '#ff5a4f');
     }
+    for (const br of this.course.branches || []) {
+      t.sample(br.s, f);
+      const [ax, ay] = this._xy(f.pos.x + f.side.x * br.side * 44, f.pos.z + f.side.z * br.side * 44);
+      const [bx, by] = this._xy(f.pos.x, f.pos.z);
+      g.beginPath();
+      g.moveTo(ax, ay);
+      g.lineTo(bx, by);
+      g.strokeStyle = '#1a1220';
+      g.lineWidth = 4.2 * u;
+      g.stroke();
+      g.strokeStyle = '#2d804f';
+      g.lineWidth = 2.4 * u;
+      g.stroke();
+    }
 
     // the ramp: an orange dot where it sits (it's only two lanes wide)
     const ramp = this.course.ramp;

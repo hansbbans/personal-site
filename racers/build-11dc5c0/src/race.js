@@ -1,6 +1,9 @@
 // Pure race rules: no rendering, so it can be tested from Node.
 import { clamp, smoothstep, mulberry32, shuffle, TAU } from './util.js';
-import { laneOffset, rampHeight, inMud, LAT_MAX, PAD_LEN, PAD_HALF_W } from './course.js';
+import {
+  laneOffset, rampHeight, inMud, inBranch,
+  LAT_MAX, PAD_LEN, PAD_HALF_W, BRANCH_TRIGGER, BRANCH_FALL_TIME, BRANCH_RESET_BEHIND,
+} from './course.js';
 
 export const PLAYER_VMAX = 62; // m/s
 export const LAUNCH_ACCEL = 16; // m/s^2 from a standstill; everyone gets the same
@@ -10,6 +13,7 @@ export const COAST_DECEL = 2.5; // gentle: letting go for a moment costs little
 
 export const BOOST_V = 76; // m/s while a boost pad is pushing you
 export const BOOST_TIME = 1.7; // seconds
+export const BRANCH_SLOW = 0.8; // speed-bump slowdown when driving over a fallen branch
 const BOOST_ACCEL = 38;
 const OVERSPEED_DECEL = 7; // how quickly the extra speed from a boost wears off
 export const STEER_SPEED = 7; // m/s sideways at full lock
@@ -39,14 +43,16 @@ export const DEFAULT_TUNING = {
 
 export class Race {
   // course: { pads: [{s, lat}], ramp: {s, len, h} | null, walls: [{s}],
-  // mud: [{s, len, lat, halfW}], pit: {s} | null, latMax }. Defaults to a bare
-  // road so the core race rules can be tested on their own.
+  // mud: [{s, len, lat, halfW}], branches: [{s, side, lat, halfW}],
+  // pit: {s} | null, latMax }. Defaults to a bare road so the core race rules
+  // can be tested on their own.
   // pitLap: the lap on which the player stops in the pit box (0 = no stop).
   constructor({ trackLength, laps = 2, pitLap = 0, playerIndex = 2, count = 6, seed = 1, tuning = {}, course = {} }) {
     this.tune = { ...DEFAULT_TUNING, ...tuning };
-    this.course = { pads: [], ramp: null, ring: null, walls: [], mud: [], pit: null, latMax: LAT_MAX, ...course };
-    // { type: 'boost' | 'jump' | 'land' | 'bump' | 'wall' | 'mud' | 'pit' | 'ring', car, ... } for sound and effects
+    this.course = { pads: [], ramp: null, ring: null, walls: [], mud: [], branches: [], pit: null, latMax: LAT_MAX, ...course };
+    // { type: 'boost' | 'jump' | 'land' | 'bump' | 'wall' | 'mud' | 'pit' | 'ring' | 'branchFall' | 'branchLand' | 'branchBump', car, ... }
     this.events = [];
+    this.branches = this.course.branches.map((b, index) => ({ ...b, index, state: 'tree', fallT: 0, lap: 0, targetS: 0 }));
     this.pitLap = this.course.pit ? pitLap : 0;
     this.pitting = false; // the race waits while the player's wheels are changed
     this.pitDone = false;
@@ -170,8 +176,10 @@ export class Race {
         this._ring(c, prevS);
       }
       this._fun(c, prevS);
+      this._branches(c, prevS);
       if (!c.finished && c.s >= this.total) this._finish(c);
     }
+    this._updateBranches(dt);
     this._collide();
     // If every rival is home and the player is dawdling, don't make a small
     // child wait: call the race a few seconds later.
@@ -345,6 +353,55 @@ export class Race {
         this.pitting = true;
         this.pitDone = true;
         this.events.push({ type: 'pit', car: c });
+      }
+    }
+  }
+
+  // Falling branches on the snow track: each snaps off its roadside pine as the
+  // player nears it, lands across half the road, and resets once far behind.
+  _updateBranches(dt) {
+    if (!this.branches.length) return;
+    const p = this.player;
+    for (const b of this.branches) {
+      if (b.state === 'tree') {
+        if (p.finished) continue;
+        for (let lap = Math.max(1, b.lap + 1); lap <= this.laps; lap++) {
+          const targetS = (lap - 1) * this.L + b.s;
+          const ahead = targetS - p.s;
+          if (ahead > 0 && ahead <= BRANCH_TRIGGER) {
+            b.state = 'falling';
+            b.fallT = 0;
+            b.lap = lap;
+            b.targetS = targetS;
+            this.events.push({ type: 'branchFall', branch: b, car: p });
+            break;
+          }
+        }
+      } else if (b.state === 'falling') {
+        b.fallT += dt;
+        if (b.fallT >= BRANCH_FALL_TIME) {
+          b.fallT = BRANCH_FALL_TIME;
+          b.state = 'down';
+          this.events.push({ type: 'branchLand', branch: b, car: p });
+        }
+      } else if (b.state === 'down' && !p.finished && p.s > b.targetS + BRANCH_RESET_BEHIND) {
+        b.state = 'tree';
+        b.fallT = 0;
+      }
+    }
+  }
+
+  // Driving over a fallen branch acts like a speed bump: slows the car a little.
+  _branches(c, prevS) {
+    if (!this.branches.length || c.air || c.s <= 0) return;
+    const a = this.lapS(prevS), bPos = this.lapS(c.s);
+    for (const br of this.branches) {
+      if (br.state !== 'down') continue;
+      const crossed = a <= bPos ? br.s > a && br.s <= bPos : br.s > a || br.s <= bPos;
+      if (crossed && inBranch(br, c.lat)) {
+        c.v = c.v > COAST_V ? Math.max(COAST_V, c.v * BRANCH_SLOW) : c.v * 0.88;
+        if (c.boostT > 0) c.boostT = Math.max(0, c.boostT - 0.5);
+        this.events.push({ type: 'branchBump', car: c, branch: br, lat: c.lat, v: c.v });
       }
     }
   }

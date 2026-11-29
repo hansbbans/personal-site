@@ -42,11 +42,23 @@ export const WALL_T = 0.7; // thickness along the road
 // the player stops there on lap 2 for new wheels; the race waits for them.
 export const PIT_S = 135;
 
+// Falling tree branch on the snow track: drops from a roadside pine across one
+// half of the road as the player approaches. Driving over it acts like a speed
+// bump (little slowdown + hop); steering into the open half avoids it cleanly.
+export const BRANCH_TRIGGER = 115; // metres ahead of the branch when it snaps
+export const BRANCH_FALL_TIME = 0.6; // seconds to tumble onto the asphalt
+export const BRANCH_RESET_BEHIND = 220; // metres past before it resets for next lap
+const BRANCH_TIP = 0.4; // gap from the centre line so the opposite half is open
+export const branchAt = (s, side) => {
+  const halfW = (ROAD_HALF - BRANCH_TIP) / 2;
+  return { s, side, lat: side * (BRANCH_TIP + halfW), halfW };
+};
+
 // [distance along the lap in metres, lane] -> pad
 export const padsFrom = (list) => list.map(([s, lane]) => ({ s, lat: laneOffset(lane) }));
 
-export function makeCourse({ pads = [], ramp = null, walls = [], mud = [], pit = null } = {}) {
-  return { pads, ramp, ring: ramp ? ringFor(ramp) : null, walls, mud, pit, latMax: LAT_MAX };
+export function makeCourse({ pads = [], ramp = null, walls = [], mud = [], pit = null, branches = [] } = {}) {
+  return { pads, ramp, ring: ramp ? ringFor(ramp) : null, walls, mud, pit, branches, latMax: LAT_MAX };
 }
 
 // Vroom Valley, the original desert circuit. Lanes alternate sides so reaching
@@ -75,4 +87,9 @@ export function rampHeight(ramp, s, lat = ramp ? ramp.lat ?? 0 : 0) {
 // Is a car at lateral offset lat inside mud pit m (lap distance sl)?
 export function inMud(m, sl, lat) {
   return sl >= m.s && sl <= m.s + m.len && Math.abs(lat - m.lat) < m.halfW - 0.2;
+}
+
+// Does a car at lateral offset lat hit fallen branch b?
+export function inBranch(b, lat) {
+  return Math.abs(lat - b.lat) < b.halfW + 0.45;
 }

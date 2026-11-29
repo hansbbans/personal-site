@@ -1,5 +1,18 @@
-// All sound is synthesised with Web Audio: no audio files to load.
+// Sound effects are synthesised with Web Audio; the one audio file is the
+// race soundtrack.
 import { clamp } from './util.js';
+
+// Resolved from this module, so it works both locally and inside a deploy's build folder.
+export const MUSIC_URL = new URL('../assets/runthatrace.mp3', import.meta.url);
+// The track is mastered quietly (about -27 dB mean): this lifts it to roughly
+// half the loudness of the engines, measured with an analyser in a race.
+const MUSIC_VOL = 4;
+
+// How loud the soundtrack plays in each game state, 0..1. It starts on GO;
+// the countdown belongs to the engines.
+export function musicLevel(state) {
+  return { race: 1, pit: 0.6, finish: 0.5 }[state] ?? 0;
+}
 
 function distortionCurve(amount) {
   const n = 1024, curve = new Float32Array(n);
@@ -68,6 +81,13 @@ export class AudioSys {
     this.ctx = null;
     this.muted = false;
     this.engines = [];
+    this.musicBuf = null;
+    this.musicSrc = null; // { src, gain } of the copy playing now
+    this.musicOn = false;
+    // Fetch the file early (no gesture needed); it is decoded once there is a context.
+    this.musicBytes = typeof fetch === 'function'
+      ? fetch(MUSIC_URL).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)
+      : Promise.resolve(null);
   }
   get ready() {
     return !!this.ctx;
@@ -104,6 +124,19 @@ export class AudioSys {
     this.crowdGain.gain.value = 0;
     n.connect(bp).connect(this.crowdGain).connect(this.master);
     n.start();
+    // soundtrack bus: its level follows the game state (setMusicLevel)
+    this.musicBus = ctx.createGain();
+    this.musicBus.gain.value = 0;
+    this.musicBus.connect(this.master);
+    this.musicBytes
+      .then((bytes) => bytes && ctx.decodeAudioData(bytes))
+      .then((buf) => {
+        if (!buf) return;
+        this.musicBuf = buf;
+        // GO came before the file was ready: join the song where it would be by now
+        if (this.musicOn && !this.musicSrc) this.playMusicFrom((ctx.currentTime - this.musicT0) % buf.duration);
+      })
+      .catch(() => {});
     if (ctx.state === 'suspended') ctx.resume();
   }
   noiseSource() {
@@ -116,6 +149,41 @@ export class AudioSys {
   setMuted(m) {
     this.muted = m;
     if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.85, this.ctx.currentTime, 0.03);
+  }
+  // Play the soundtrack from the top (looping); call on GO.
+  startMusic() {
+    if (!this.ctx) return;
+    this.stopMusic(0.05);
+    this.musicOn = true;
+    this.musicT0 = this.ctx.currentTime;
+    if (this.musicBuf) this.playMusicFrom(0);
+  }
+  playMusicFrom(offset) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.musicBuf;
+    src.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(MUSIC_VOL, t + (offset > 0 ? 0.8 : 0.05));
+    src.connect(gain).connect(this.musicBus);
+    src.start(t, offset);
+    this.musicSrc = { src, gain };
+  }
+  // Fade the soundtrack out; call when a new race lines up or the pick screen shows.
+  stopMusic(fade = 0.8) {
+    this.musicOn = false;
+    if (!this.musicSrc) return;
+    const { src, gain } = this.musicSrc;
+    this.musicSrc = null;
+    const t = this.ctx.currentTime;
+    gain.gain.cancelScheduledValues(t);
+    gain.gain.setValueAtTime(gain.gain.value, t);
+    gain.gain.linearRampToValueAtTime(0, t + fade);
+    src.stop(t + fade + 0.05);
+  }
+  setMusicLevel(level) {
+    if (this.ctx) this.musicBus.gain.setTargetAtTime(level, this.ctx.currentTime, 0.4);
   }
   setCrowd(level) {
     if (this.ctx) this.crowdGain.gain.setTargetAtTime(level, this.ctx.currentTime, 0.25);
@@ -197,5 +265,21 @@ export class AudioSys {
   ding(when = 0) {
     this.tone(1568, 0.25, 0.16, 'sine', when);
     this.tone(2093, 0.3, 0.1, 'sine', when + 0.05);
+  }
+  // tree branch snapping off in the snow: crisp woody crack
+  branchSnap() {
+    this.noiseBurst({ dur: 0.22, vol: 0.3, f0: 900, f1: 2400, f2: 420, q: 1.8, attack: 0.003 });
+    this.tone(210, 0.11, 0.2, 'sawtooth');
+  }
+  // snow-covered branch hitting the asphalt: soft heavy thud
+  branchThud() {
+    this.noiseBurst({ dur: 0.36, vol: 0.32, f0: 160, f1: 420, f2: 80, q: 0.8, attack: 0.005 });
+    this.tone(86, 0.22, 0.28, 'triangle');
+  }
+  // rolling over the fallen branch: double ba-bump like a speed bump
+  speedBump() {
+    this.noiseBurst({ dur: 0.26, vol: 0.28, f0: 260, f1: 720, f2: 140, q: 0.9, attack: 0.004 });
+    this.tone(125, 0.13, 0.28, 'triangle', 0);
+    this.tone(102, 0.15, 0.24, 'triangle', 0.095);
   }
 }

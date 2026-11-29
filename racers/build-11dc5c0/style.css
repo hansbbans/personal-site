@@ -221,3 +221,7 @@ button { font-family: inherit; cursor: pointer; border: 0; color: inherit; }
 
 #mute { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); z-index: 20; width: 46px; height: 46px; border-radius: 50%; font-size: 20px; background: rgba(20,12,26,.6); border: 2px solid rgba(255,255,255,.5); padding: 0; }
 body.racing #mute { bottom: auto; top: calc(max(18px, env(safe-area-inset-top)) + clamp(40px, 6vw, 70px)); }
+/* camera: 🚗 = watch from behind, 👀 = through the car's eyes. Sits left of the sound button. */
+#view { position: fixed; right: calc(max(14px, env(safe-area-inset-right)) + 56px); bottom: max(14px, env(safe-area-inset-bottom)); z-index: 20; width: 46px; height: 46px; border-radius: 50%; font-size: 22px; background: rgba(20,12,26,.6); border: 2px solid rgba(255,255,255,.5); padding: 0; }
+#view[aria-pressed="true"] { background: rgba(255,198,42,.85); border-color: #fff; }
+body.racing #view { bottom: auto; top: calc(max(18px, env(safe-area-inset-top)) + clamp(40px, 6vw, 70px)); }

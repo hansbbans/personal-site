@@ -529,7 +529,7 @@ export class Car {
       return m;
     };
     const bodyMesh = add(S.body, this.paintMat);
-    add(S.cabin, this.plainMat);
+    const cabinMesh = add(S.cabin, this.plainMat);
     // mud from the mud pits: fades in on a splat, wears off as you drive
     this.mudMat = new THREE.MeshStandardMaterial({
       map: S.mud, transparent: true, opacity: 0, roughness: 0.7, depthWrite: false,
@@ -543,7 +543,7 @@ export class Car {
     this.eyeTex = new THREE.CanvasTexture(this.eyeCanvas);
     this.eyeTex.colorSpace = THREE.SRGBColorSpace;
     this.eyeTex.anisotropy = 8;
-    add(S.windshield, new THREE.MeshPhysicalMaterial({
+    const windshieldMesh = add(S.windshield, new THREE.MeshPhysicalMaterial({
       map: this.eyeTex, emissive: 0xffffff, emissiveMap: this.eyeTex, emissiveIntensity: 0.14,
       roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.03,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
@@ -559,9 +559,9 @@ export class Car {
     }), this.shell, false);
 
     // --- glass, numbers
-    add(S.sideL, S.glassMat, this.shell, false);
-    add(S.sideR, S.glassMat, this.shell, false);
-    add(S.rear, S.glassMat, this.shell, false);
+    // everything above the hood; hidden when you ride along behind the eyes
+    this.cabinParts = [cabinMesh, windshieldMesh];
+    for (const g of [S.sideL, S.sideR, S.rear]) this.cabinParts.push(add(g, S.glassMat, this.shell, false));
     const roundel = roundelTexture(spec);
     const decalMat = new THREE.MeshStandardMaterial({
       map: roundel, transparent: true, roughness: 0.4, depthWrite: false,
@@ -569,7 +569,7 @@ export class Car {
     });
     add(S.doorL, decalMat, this.shell, false);
     add(S.doorR, decalMat, this.shell, false);
-    add(S.roof, decalMat, this.shell, false);
+    this.cabinParts.push(add(S.roof, decalMat, this.shell, false));
 
     // --- lights
     const PI = Math.PI;
@@ -666,8 +666,10 @@ export class Car {
     this.roll = 0;
     this.stretch = 0;
     this.hopT = -1;
+    this.bumpT = -1;
     this.phase = index * 1.618;
     this.mood = 'calm';
+    this.cockpit = false; // cabin hidden, camera in the windshield
     this.face = { gx: 0, gy: 0, lid: 0.1, brow: 0, wide: 0, happy: 0 };
     this.blinkAt = 1 + Math.random() * 3;
     this.blink = 0;
@@ -709,6 +711,11 @@ export class Car {
     this.hopT = 0;
   }
 
+  // snappy speed-bump jolt when rolling over a fallen branch
+  bump() {
+    this.bumpT = 0;
+  }
+
   setMood(m) {
     this.mood = MOODS[m] ? m : 'calm';
   }
@@ -748,6 +755,17 @@ export class Car {
         squash = Math.sin((k - 1) * 2 * Math.PI) * 0.09;
       } else this.hopT = -1;
     }
+    if (this.bumpT >= 0) {
+      this.bumpT += dt;
+      const k = this.bumpT / 0.38;
+      if (k < 1) {
+        // front axle kicks nose up, rear axle kicks tail up, then settles
+        hopY += Math.sin(k * Math.PI) * 0.34;
+        pitch -= Math.sin(k * Math.PI * 2) * 0.14 * (1 - k * 0.4);
+        roll += Math.sin(k * Math.PI * 3) * 0.06 * (1 - k);
+        squash += Math.max(0, -Math.sin(k * Math.PI * 2)) * 0.06;
+      } else this.bumpT = -1;
+    }
     this.chassis.position.y = heave + hopY;
     this.chassis.rotation.set(pitch, 0, roll);
     this.chassis.scale.set(1 + squash * 0.5, 1 - this.stretch * 0.6 - squash, 1 + this.stretch);
@@ -760,6 +778,7 @@ export class Car {
   }
 
   _updateFace(dt, t, d) {
+    if (this.cockpit) return; // the face is hidden while the camera sits behind it
     const mood = MOODS[this.mood];
     const f = this.face;
     // where is the camera, in the car's own frame?
@@ -825,6 +844,13 @@ export class Car {
       drawMouth(this.mouthCanvas, mouth);
       this.mouthTex.needsUpdate = true;
     }
+  }
+
+  // Seeing the race through this car's eyes: hide the cabin so the camera
+  // can sit where the eyes are, with the hood stretching out in front.
+  setCockpit(on) {
+    this.cockpit = on;
+    for (const m of this.cabinParts) m.visible = !on;
   }
 
   // World position of a point given in the car's own coordinates.

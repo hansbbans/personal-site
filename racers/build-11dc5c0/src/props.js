@@ -2,8 +2,8 @@
 // through, and the pit box with its crew who change the wheels in the 3-lap race.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { ROAD_HALF, WALL_T } from './course.js';
-import { makeCanvas, mulberry32, clamp, smoothstep, TAU } from './util.js';
+import { ROAD_HALF, WALL_T, BRANCH_FALL_TIME } from './course.js';
+import { makeCanvas, mulberry32, clamp, lerp, smoothstep, TAU } from './util.js';
 import { Track } from './track.js';
 
 const FONT = '"Arial Rounded MT Bold", "Avenir Next", "Helvetica Neue", Arial, sans-serif';
@@ -317,34 +317,130 @@ export class PitBox {
     }
     this.pile = new THREE.Vector3(gx + 2.6, 1.4, 7.5).applyMatrix4(basis); // old wheels get tossed here
 
-    // the crew: four little helpers in overalls and helmets
+    // the crew: four lively helpers in racing overalls, gloves, boots and pit helmets
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f6fa, roughness: 0.45 });
+    const bootMat = new THREE.MeshStandardMaterial({ color: 0x20222a, roughness: 0.65 });
+    const beltMat = new THREE.MeshStandardMaterial({ color: 0x1e2028, roughness: 0.55 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd9dee6, roughness: 0.22, metalness: 0.9 });
+    const visorMat = new THREE.MeshStandardMaterial({ color: 0x161b2a, roughness: 0.15, metalness: 0.5 });
+    const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const eyePupilMat = new THREE.MeshBasicMaterial({ color: 0x15151c });
+    const cheekMat = new THREE.MeshBasicMaterial({ color: 0xf2848f });
+    const smileMat = new THREE.MeshBasicMaterial({ color: 0x451520 });
+
     this.crew = CREW_COLORS.map((col, i) => {
       const g = new THREE.Group();
-      const suit = new THREE.MeshStandardMaterial({ color: col, roughness: 0.6 });
-      const skin = new THREE.MeshStandardMaterial({ color: ['#f2c9a0', '#a86d44', '#d9a273', '#7a4a2b'][i], roughness: 0.7 });
-      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.55, 4, 12), suit);
-      body.position.y = 0.62;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 12), skin);
-      head.position.y = 1.3;
-      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.29, 16, 10, 0, TAU, 0, Math.PI * 0.55), suit);
-      helmet.position.y = 1.33;
-      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x15151a });
-      for (const ex of [-0.09, 0.09]) {
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), eyeMat);
-        eye.position.set(ex, 1.32, 0.23);
-        g.add(eye);
+      const suit = new THREE.MeshStandardMaterial({ color: col, roughness: 0.52 });
+      const helmetMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.28, metalness: 0.12 });
+      const skin = new THREE.MeshStandardMaterial({ color: ['#f5cfa9', '#a86d44', '#d9a273', '#7a4a2b'][i], roughness: 0.68 });
+
+      // legs + boots (pivoted at hip so they stride while running)
+      const legs = [-1, 1].map((sx) => {
+        const leg = new THREE.Group();
+        leg.position.set(sx * 0.145, 0.56, 0);
+        const pant = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.28, 3, 10), suit);
+        pant.position.y = -0.22;
+        pant.castShadow = true;
+        const boot = new THREE.Mesh(new RoundedBoxGeometry(0.19, 0.16, 0.3, 2, 0.05), bootMat);
+        boot.position.set(0, -0.47, 0.045);
+        boot.castShadow = true;
+        const sole = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 0.31), whiteMat);
+        sole.position.set(0, -0.54, 0.045);
+        leg.add(pant, boot, sole);
+        g.add(leg);
+        return leg;
+      });
+
+      // sculpted torso + belt + racing chest stripe + collar
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.27, 0.54, 14).scale(1.12, 1, 0.8), suit);
+      torso.position.y = 0.82;
+      torso.castShadow = true;
+      const shoulders = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.36, 4, 10).rotateZ(Math.PI / 2).scale(1, 0.85, 0.85), suit);
+      shoulders.position.y = 1.04;
+      shoulders.castShadow = true;
+      const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.275, 0.275, 0.08, 14).scale(1.13, 1, 0.82), beltMat);
+      belt.position.y = 0.61;
+      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.09, 0.05), chromeMat);
+      buckle.position.set(0, 0.61, 0.22);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.44, 0.04), whiteMat);
+      stripe.position.set(0, 0.86, 0.205);
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.04, 6, 14).rotateX(Math.PI / 2), whiteMat);
+      collar.position.y = 1.11;
+      g.add(torso, shoulders, belt, buckle, stripe, collar);
+
+      // neck + head + ears + expressive face
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.12, 10), skin);
+      neck.position.y = 1.16;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.255, 18, 14), skin);
+      head.position.y = 1.37;
+      head.castShadow = true;
+      g.add(neck, head);
+      for (const sx of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), skin);
+        ear.position.set(sx * 0.245, 1.36, -0.02);
+        const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8).scale(0.95, 1.12, 0.55), eyeWhiteMat);
+        sclera.position.set(sx * 0.09, 1.39, 0.225);
+        const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6).scale(1, 1.05, 0.6), eyePupilMat);
+        pupil.position.set(sx * 0.088, 1.39, 0.252);
+        const glint = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 6), eyeWhiteMat);
+        glint.position.set(sx * 0.088 - 0.013, 1.408, 0.268);
+        const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6).scale(1.2, 0.8, 0.35), cheekMat);
+        cheek.position.set(sx * 0.145, 1.32, 0.205);
+        g.add(ear, sclera, pupil, glint, cheek);
       }
+      const smile = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.017, 6, 12, Math.PI), smileMat);
+      smile.rotation.z = Math.PI;
+      smile.position.set(0, 1.31, 0.232);
+      g.add(smile);
+
+      // glossy open-face pit helmet + racing stripe + flip-up visor + radio headset
+      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.288, 18, 12, 0, TAU, 0, Math.PI * 0.58), helmetMat);
+      helmet.position.set(0, 1.4, -0.01);
+      helmet.castShadow = true;
+      const hStripe = new THREE.Mesh(new THREE.TorusGeometry(0.289, 0.032, 6, 16, Math.PI * 0.95), whiteMat);
+      hStripe.rotation.y = Math.PI / 2;
+      hStripe.position.set(0, 1.4, -0.01);
+      const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.295, 0.295, 0.11, 14, 1, true, -Math.PI * 0.34, Math.PI * 0.68), visorMat);
+      visor.position.set(0, 1.485, 0.01);
+      visor.rotation.x = -0.25;
+      g.add(helmet, hStripe, visor);
+      for (const sx of [-1, 1]) {
+        const muff = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.082, 0.075, 12).rotateZ(Math.PI / 2), bootMat);
+        muff.position.set(sx * 0.29, 1.37, -0.01);
+        g.add(muff);
+      }
+      const mic = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.22, 6).rotateX(Math.PI / 2).rotateY(0.55), bootMat);
+      mic.position.set(0.22, 1.3, 0.14);
+      g.add(mic);
+
+      // arms + gloves + pneumatic wheel gun in the right hand
       const arms = [-1, 1].map((sx) => {
-        const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.42, 3, 8), suit);
-        arm.geometry.translate(0, -0.24, 0);
-        arm.position.set(sx * 0.36, 0.98, 0);
+        const arm = new THREE.Group();
+        arm.position.set(sx * 0.35, 1.03, 0);
+        const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.086, 0.34, 3, 10), suit);
+        sleeve.position.y = -0.2;
+        sleeve.castShadow = true;
+        const glove = new THREE.Mesh(new THREE.SphereGeometry(0.082, 10, 8), bootMat);
+        glove.position.y = -0.43;
+        arm.add(sleeve, glove);
+        if (sx < 0) {
+          // chunky impact wrench held forward in the right hand
+          const gun = new THREE.Group();
+          gun.position.set(0, -0.44, 0.06);
+          const grip = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.14, 0.065), bootMat);
+          const body = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.068, 0.22, 10).rotateX(Math.PI / 2), suit);
+          body.position.set(0, 0.05, 0.06);
+          const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.042, 0.18, 10).rotateX(Math.PI / 2), chromeMat);
+          nozzle.position.set(0, 0.05, 0.24);
+          gun.add(grip, body, nozzle);
+          arm.add(gun);
+        }
         g.add(arm);
         return arm;
       });
-      for (const m of [body, head, helmet]) { m.castShadow = true; g.add(m); }
       g.visible = false;
       this.group.add(g);
-      return { g, arms, home: new THREE.Vector3(gx + 3.2, 0, -3 + i * 2) };
+      return { g, arms, legs, home: new THREE.Vector3(gx + 3.2, 0, -3 + i * 2) };
     });
     this.show = null;
   }
@@ -394,17 +490,23 @@ export class PitBox {
       const go = smoothstep(0.2 + k * 0.08, 1.2 + k * 0.08, T);
       const back = smoothstep(4.6 + k * 0.06, 5.5, T);
       const runningOut = go > 0 && go < 1, runningBack = back > 0 && back < 1;
+      const running = runningOut || runningBack;
       const cheer = T > 4.2 && !runningBack;
       const p = c.g.position.copy(home).lerp(spot, go * (1 - back));
-      p.y = spot.y + (runningOut || runningBack ? Math.abs(Math.sin(t * 14 + k)) * 0.25 : 0)
-        + (cheer ? Math.abs(Math.sin(t * 9 + k * 1.3)) * 0.45 : 0);
+      p.y = spot.y + (running ? Math.abs(Math.sin(t * 14 + k)) * 0.22 : 0)
+        + (cheer ? Math.abs(Math.sin(t * 9 + k * 1.3)) * 0.42 : 0);
       look.copy(runningBack ? home : car.root.position).setY(p.y);
       c.g.lookAt(look);
       const busy = go >= 1 && !cheer && !runningBack;
       c.arms.forEach((a, j) => {
-        a.rotation.x = cheer ? -2.8 + Math.sin(t * 9 + j) * 0.3
-          : busy ? -1.3 + Math.sin(t * 30 + j * 2) * 0.12
-          : Math.sin(t * 14 + j * Math.PI) * 0.8;
+        a.rotation.x = cheer ? -2.75 + Math.sin(t * 9 + j) * 0.3
+          : busy ? -1.35 + Math.sin(t * 32 + j * 2) * 0.14
+          : Math.sin(t * 14 + j * Math.PI) * 0.78;
+      });
+      c.legs.forEach((l, j) => {
+        l.rotation.x = running ? Math.sin(t * 14 + (j + 1) * Math.PI) * 0.72
+          : cheer ? Math.sin(t * 9 + j * Math.PI) * 0.18
+          : 0;
       });
     });
 
@@ -480,6 +582,179 @@ export class PitBox {
     car.worldPoint(Math.sin(a) * 8, 4.4, Math.cos(a) * 8, out.pos);
     car.worldPoint(-0.3, 0.4, -0.3, out.look);
     out.fov = 46;
+  }
+}
+
+// ------------------------------------------------------------------ falling branch
+// A tall snow-laden pine right beside the snow track. As the player approaches,
+// its heavy lower bough snaps off and tumbles across half the road like a
+// rustic speed bump; steering into the open half avoids it cleanly.
+export class FallingBranch {
+  constructor(track, branch) {
+    this.def = branch;
+    this.side = branch.side; // +1 left of road, -1 right of road
+    this.dir = -branch.side; // inward toward the centre line
+    this.group = new THREE.Group();
+    frameMatrix(track, branch.s).decompose(this.group.position, this.group.quaternion, this.group.scale);
+
+    const barkMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.92, flatShading: true });
+    const needleMat = new THREE.MeshStandardMaterial({ color: 0x265e3f, roughness: 0.82, flatShading: true });
+    const needleDark = new THREE.MeshStandardMaterial({ color: 0x1d4d33, roughness: 0.85, flatShading: true });
+    const snowMat = new THREE.MeshStandardMaterial({ color: 0xf4f8fd, roughness: 0.72, flatShading: true });
+
+    const trunkX = this.side * (ROAD_HALF + 3.4);
+    this.trunkX = trunkX;
+
+    // --- hero roadside pine tree
+    const tree = new THREE.Group();
+    tree.position.set(trunkX, -0.35, 0);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.54, 5.4, 9), barkMat);
+    trunk.position.y = 2.7;
+    trunk.castShadow = trunk.receiveShadow = true;
+    tree.add(trunk);
+
+    this.canopy = new THREE.Group();
+    this.canopy.position.y = 2.6;
+    const tiers = [
+      [3.3, 3.2, 2.2],
+      [2.65, 2.9, 4.1],
+      [2.0, 2.6, 5.8],
+      [1.25, 2.2, 7.2],
+    ];
+    tiers.forEach(([r, h, y], idx) => {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 10), idx % 2 ? needleDark : needleMat);
+      cone.position.y = y;
+      cone.castShadow = cone.receiveShadow = true;
+      this.canopy.add(cone);
+      // bright snow cap resting on each bough tier
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.78, h * 0.58, 10), snowMat);
+      cap.position.y = y + h * 0.24;
+      cap.castShadow = true;
+      this.canopy.add(cap);
+    });
+    tree.add(this.canopy);
+    this.group.add(tree);
+
+    // --- the heavy snow-covered pine branch (extends along this.dir * X from 0 to LEN)
+    const LEN = 7.4;
+    this.branch = new THREE.Group();
+    const rotToInward = -this.dir * (Math.PI / 2);
+
+    // main gnarled wooden limb in two gently angled segments
+    const seg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, LEN * 0.52, 9), barkMat);
+    seg1.rotation.z = rotToInward;
+    seg1.position.set(this.dir * (LEN * 0.26), 0.02, 0);
+    seg1.castShadow = seg1.receiveShadow = true;
+    this.branch.add(seg1);
+
+    const seg2 = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.22, LEN * 0.52, 9), barkMat);
+    seg2.rotation.z = rotToInward;
+    seg2.rotation.y = this.dir * 0.06;
+    seg2.position.set(this.dir * (LEN * 0.74), -0.02, 0.1);
+    seg2.castShadow = seg2.receiveShadow = true;
+    this.branch.add(seg2);
+
+    // forking sub-twigs, dark green pine needle boughs, and bright snow pillows
+    const forks = [
+      [1.5, 0.42, 0.55, 1.35],
+      [2.8, -0.46, -0.5, 1.45],
+      [4.2, 0.44, 0.48, 1.35],
+      [5.5, -0.38, -0.45, 1.2],
+      [6.6, 0.22, 0.3, 0.95],
+    ];
+    for (const [d, zOff, yaw, fLen] of forks) {
+      const twig = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.11, fLen, 7), barkMat);
+      twig.rotation.z = rotToInward;
+      twig.rotation.y = yaw;
+      twig.position.set(this.dir * d, 0.01, zOff * 0.65);
+      twig.castShadow = true;
+      this.branch.add(twig);
+
+      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.46 * (fLen / 1.3), 1.35 * (fLen / 1.3), 7), needleMat);
+      tuft.rotation.z = rotToInward;
+      tuft.rotation.y = yaw * 1.1;
+      tuft.scale.set(1, 1, 0.62); // low profile so it reads like a speed bump
+      tuft.position.set(this.dir * (d + 0.35), 0.14, zOff * 0.95);
+      tuft.castShadow = true;
+      this.branch.add(tuft);
+    }
+
+    // pine needle tuft at the tip + snow drifts along the top of the branch
+    const tipTuft = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.2, 7), needleDark);
+    tipTuft.rotation.z = rotToInward;
+    tipTuft.scale.set(1, 1, 0.65);
+    tipTuft.position.set(this.dir * (LEN - 0.2), 0.1, 0.16);
+    tipTuft.castShadow = true;
+    this.branch.add(tipTuft);
+
+    for (const [d, r, zOff] of [[1.1, 0.34, 0.05], [2.4, 0.36, -0.1], [3.8, 0.35, 0.12], [5.1, 0.31, -0.08], [6.2, 0.26, 0.1]]) {
+      const snow = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), snowMat);
+      snow.scale.set(1.9, 0.52, 1.15);
+      snow.position.set(this.dir * d, 0.24, zOff);
+      snow.castShadow = true;
+      this.branch.add(snow);
+    }
+
+    this.group.add(this.branch);
+
+    this.treeX = this.side * (ROAD_HALF + 3.1);
+    this.downX = this.side * (ROAD_HALF + 0.5);
+    this.prevState = 'tree';
+    this.landAge = 10;
+    this.shakeT = 0;
+    this.bumpT = 0;
+    this.update(0, 0, { state: 'tree', fallT: 0 });
+  }
+
+  // Trigger a quick shudder when a car drives over the fallen branch.
+  bump() {
+    this.bumpT = 0.42;
+  }
+
+  treePos(out) {
+    return out.set(this.trunkX, 0, 0).applyMatrix4(this.group.matrixWorld);
+  }
+
+  treeTopWorld(out) {
+    return out.set(this.treeX + this.dir * 2.0, 5.2, 0).applyMatrix4(this.group.matrixWorld);
+  }
+
+  roadMidWorld(out) {
+    return out.set(this.def.lat, 0.4, 0).applyMatrix4(this.group.matrixWorld);
+  }
+
+  update(dt, time, stateObj) {
+    const state = stateObj ? stateObj.state : 'tree';
+    const fallT = stateObj ? stateObj.fallT : 0;
+    if (state === 'falling' && this.prevState === 'tree') this.shakeT = 0.85;
+    if (state === 'down' && this.prevState !== 'down') this.landAge = 0;
+    this.prevState = state;
+
+    if (this.shakeT > 0) {
+      this.shakeT = Math.max(0, this.shakeT - dt);
+      const s = this.shakeT / 0.85;
+      this.canopy.rotation.z = Math.sin(this.shakeT * 34) * s * s * 0.09;
+    } else {
+      this.canopy.rotation.z = Math.sin(time * 1.1 + this.def.s) * 0.012;
+    }
+
+    if (this.bumpT > 0) this.bumpT = Math.max(0, this.bumpT - dt);
+
+    if (state === 'tree') {
+      this.branch.position.set(this.treeX, 4.9, 0);
+      this.branch.rotation.set(0, 0, -this.dir * 0.14 + Math.sin(time * 1.9 + this.def.s) * 0.025);
+    } else if (state === 'falling') {
+      const k = clamp(fallT / BRANCH_FALL_TIME, 0, 1);
+      const grav = k * k;
+      this.branch.position.set(lerp(this.treeX, this.downX, k), lerp(4.9, 0.24, grav), 0);
+      this.branch.rotation.set(Math.sin(k * Math.PI) * 0.48, 0, lerp(-this.dir * 0.14, 0, k));
+    } else {
+      this.landAge += dt;
+      const bounce = this.landAge < 0.45 ? Math.abs(Math.sin(this.landAge * 17)) * Math.exp(-this.landAge * 8.5) * 0.34 : 0;
+      const jolt = this.bumpT > 0 ? Math.sin(this.bumpT * 42) * (this.bumpT / 0.42) * 0.14 : 0;
+      this.branch.position.set(this.downX, 0.24 + bounce + Math.abs(jolt) * 0.5, 0);
+      this.branch.rotation.set(jolt * 0.9 + bounce * 0.3, 0, jolt * 0.18);
+    }
   }
 }
 
