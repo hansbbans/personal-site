@@ -17,6 +17,7 @@
     "test:coverage": "jest --coverage",
     "serve": "http-server -p 3000 -c-1",
     "sync": "node scripts/sync-static.js",
+    "cards": "node scripts/share-cards.js",
     "install-browsers": "playwright install"
   },
   "repository": {

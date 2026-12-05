@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Share card</title>
+    <!-- The picture a link to the site unfolds into, in the site's own type
+         and inks. scripts/share-cards.js fills this in once per page and
+         photographs it at 1200 by 630. -->
+    <link rel="stylesheet" href="../css/style.css">
+    <style>
+        html, body { width: 1200px; height: 630px; margin: 0; overflow: hidden; background: var(--paper); }
+        .card {
+            display: grid;
+            grid-template-rows: auto 1fr;
+            box-sizing: border-box;
+            width: 1200px;
+            height: 630px;
+            padding: 52px 72px 60px;
+        }
+        .card-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            padding-bottom: 18px;
+            border-bottom: 3px solid var(--blue);
+        }
+        .card-brand { font-family: var(--display); font-weight: 700; font-size: 34px; color: var(--blue); }
+        .card-site { font-size: 24px; color: var(--soft); }
+        .card-body { display: flex; align-items: center; gap: 56px; }
+        .card-words { flex: 1; min-width: 0; }
+        .card-question {
+            font-family: var(--display);
+            font-style: italic;
+            font-weight: 500;
+            font-size: 100px;
+            line-height: 1;
+            letter-spacing: -0.022em;
+            color: var(--blue);
+            text-wrap: balance;
+        }
+        .card-question.is-statement { font-style: normal; font-weight: 400; font-size: 60px; line-height: 1.12; color: var(--ink); letter-spacing: -0.012em; }
+        .card-question em { font-style: inherit; color: var(--red); }
+        .card-answer { margin: 32px 0 0; max-width: 23em; font-size: 30px; line-height: 1.35; color: var(--ink); text-wrap: pretty; }
+        .card-map { flex: none; width: 380px; height: 380px; border: 1px solid var(--rule); }
+        .card-map:empty { display: none; }
+        .card-map svg { display: block; width: 100%; height: 100%; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div class="card-head">
+            <span class="card-brand">Hans Cho</span>
+            <span class="card-site">hanscho.com</span>
+        </div>
+        <div class="card-body">
+            <div class="card-words">
+                <div class="card-question" id="question"></div>
+                <p class="card-answer" id="answer"></p>
+            </div>
+            <div class="card-map" id="map"></div>
+        </div>
+    </div>
+    <script src="../js/dotmap.js"></script>
+</body>
+</html>
