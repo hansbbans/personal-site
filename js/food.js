@@ -12,6 +12,7 @@ let map;
 let markers = [];
 let mapVisible = false;
 let cityDots = new Map(); // restaurant -> its dot on the dot map
+let cityAway = new Set(); // restaurants too far from the city to be on its map
 
 const HOME_CITY = 'NYC';
 
@@ -88,10 +89,13 @@ async function loadRestaurantData() {
 
         renderCityTabs();
         showCity(cityIndexFromUrl());
+        document.querySelector('.map-jump').hidden = false;
     } catch (error) {
         console.error('Error loading restaurant data:', error);
         document.getElementById('foodGrid').innerHTML =
-            '<p class="list-message">Unable to load restaurants. Error: ' + escapeHtml(error.message) + '</p>';
+            '<p class="list-message">The list didn&rsquo;t load. Reload the page to try again.</p>';
+        // No list means nothing to map or download
+        document.querySelector('.food-map').hidden = true;
     } finally {
         // The list, or the reason there is none, takes the loading line's place
         document.getElementById('foodLoading')?.remove();
@@ -316,6 +320,16 @@ function showCity(index) {
         tab.setAttribute('aria-pressed', i === index ? 'true' : 'false');
     });
 
+    // On a phone the cities are one line that scrolls sideways; bring the
+    // chosen one into view when it starts outside
+    const tabRow = document.querySelector('.city-tabs');
+    const chosen = tabRow?.querySelector('.city-tab.active');
+    if (chosen) {
+        const row = tabRow.getBoundingClientRect();
+        const tab = chosen.getBoundingClientRect();
+        if (tab.left < row.left || tab.right > row.right) tabRow.scrollLeft += tab.left - row.left - 24;
+    }
+
     // The question at the top of the page names the city
     const heading = document.getElementById('cityHeading');
     if (heading && city) heading.textContent = city.name;
@@ -349,6 +363,7 @@ function renderDotMap() {
         label: `Dot map of ${places.length} places in ${city.name}`
     });
     cityDots = drawn.dots;
+    cityAway = new Set(drawn.away.map(({ place }) => place));
 
     cityDots.forEach((dot, place) => {
         const index = places.indexOf(place);
@@ -357,8 +372,9 @@ function renderDotMap() {
         dot.addEventListener('click', () => {
             const row = rowFor(index);
             if (!row) return;
+            highlightPlace(index, true);
             row.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-            row.querySelector('a, h3')?.focus({ preventScroll: true });
+            row.querySelector('a')?.focus({ preventScroll: true });
         });
     });
 
@@ -380,12 +396,20 @@ function rowFor(index) {
     return document.querySelector(`.food-card[data-place="${index}"]`);
 }
 
-// Light up a place's dot and its row together
-function highlightPlace(index, on) {
+// Light up a place's dot and its row together. One place is lit at a time,
+// so a dot tapped on a phone stays lit until the next one.
+function highlightPlace(index, on, { raise = false } = {}) {
+    document.querySelectorAll('.food-card.is-active, .dotmap .dot.is-active')
+        .forEach((lit) => lit.classList.remove('is-active'));
+
     const place = citiesData[currentCity]?.restaurants[index];
     const dot = place && cityDots.get(place);
-    if (dot) dot.classList.toggle('is-active', on);
-    rowFor(index)?.classList.toggle('is-active', on);
+    if (on) {
+        rowFor(index)?.classList.add('is-active');
+        dot?.classList.add('is-active');
+        // Dots overlap where a city is dense; the one asked about goes on top
+        if (raise && dot && dot !== dot.parentNode.lastElementChild) dot.parentNode.appendChild(dot);
+    }
     const caption = document.getElementById('cityDotmapCaption');
     if (caption) caption.textContent = on && place ? place.name : '';
 }
@@ -400,7 +424,7 @@ function setupListHover() {
     };
     const handle = (on) => (event) => {
         const index = indexOf(event.target);
-        if (index !== null) highlightPlace(index, on);
+        if (index !== null) highlightPlace(index, on, { raise: true });
     };
     grid.addEventListener('pointerover', handle(true));
     grid.addEventListener('pointerout', handle(false));
@@ -411,6 +435,16 @@ function setupListHover() {
 // Group rows under a heading: by cuisine family for the whole city, by
 // kind inside one family.
 function groupRestaurants(restaurants) {
+    // A place filed under this city but far outside it goes last, on its own
+    const away = restaurants.filter((r) => cityAway.has(r));
+    const near = restaurants.filter((r) => !cityAway.has(r));
+    const list = groupNearby(near);
+    if (away.length === 0) return list;
+    if (list.length === 1 && list[0].title === null) return [{ title: null, items: [...list[0].items, ...away] }];
+    return [...list, { title: 'Out of town', items: away }];
+}
+
+function groupNearby(restaurants) {
     if (currentSubcategory !== 'all') return [{ title: null, items: restaurants }];
 
     const keyOf = currentMainCategory === 'all'

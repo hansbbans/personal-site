@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Hans's reading list: book recommendations across fiction, non-fiction, and more.">
+    <meta name="description" content="The books Hans Cho would pass on: mostly novels, with some non-fiction, business and theology.">
     <meta property="og:title" content="Books — Hans Cho">
-    <meta property="og:description" content="Hans's reading list: book recommendations across fiction, non-fiction, and more.">
+    <meta property="og:description" content="The books Hans Cho would pass on: mostly novels, with some non-fiction, business and theology.">
     <meta property="og:type" content="website">
     <meta property="og:image" content="https://hanscho.com/images/optimized/large/R0002049.jpg">
     <meta property="og:image:alt" content="Eiffel Tower viewed from the Seine under cloudy skies">
@@ -35,6 +35,7 @@
             <div class="navbar-inner">
                 <a href="index.html" class="nav-brand">Hans Cho</a>
                 <ul class="nav-menu" id="nav-menu">
+                    <li class="nav-home"><a href="index.html">Home</a></li>
                     <li><a href="food.html">Food</a></li>
                     <li><a href="gear.html">Gear</a></li>
                     <li><a href="books.html" class="active" aria-current="page">Books</a></li>
@@ -48,7 +49,7 @@
                         <path d="M10 1.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor"></path>
                     </svg>
                 </button>
-                <button class="mobile-menu-toggle" aria-label="Toggle menu" aria-controls="nav-menu">
+                <button class="mobile-menu-toggle" aria-controls="nav-menu">
                     <span class="when-closed">Menu</span><span class="when-open">Close</span>
                 </button>
             </div>
@@ -58,16 +59,12 @@
     <main class="wrap" id="main">
         <header class="page-head">
             <h1 class="question">What should I read next?</h1>
-            <p class="answer">One of these. Mostly novels, with some non-fiction, business and theology. Pick a cover to see what it is.</p>
+            <p class="answer">One of these. Mostly novels, with some non-fiction, business and theology.</p>
+            <div class="category-filters answer answer-wide" id="categoryFilters" role="group" aria-label="Show books of one kind" hidden></div>
         </header>
 
         <p class="loading-message" id="booksLoading">Loading books&hellip;</p>
-        <div class="books-toolbar" id="booksToolbar" hidden>
-            <div class="category-filters" id="categoryFilters"></div>
-            <p class="books-stats" id="booksStats" hidden></p>
-        </div>
-
-        <div class="books-shelf-root" id="booksGrid"></div>
+        <ul class="books-list" id="booksGrid" hidden></ul>
     </main>
 
     <footer class="footer">

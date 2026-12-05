@@ -22,7 +22,7 @@ async function loadGearData() {
     } catch (error) {
         console.error('Error loading gear:', error);
         document.getElementById('gearGrid').innerHTML =
-            '<p class="list-message">Unable to load gear.</p>';
+            '<p class="list-message">The list didn&rsquo;t load. Reload the page to try again.</p>';
     }
 }
 

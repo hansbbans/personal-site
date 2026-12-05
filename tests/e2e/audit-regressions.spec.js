@@ -100,7 +100,7 @@ test.describe('Food page keyboard', () => {
 });
 
 test.describe('Books page', () => {
-  const books = Array.from({ length: 12 }, (_, i) => [`Book ${i}`, `Author ${i}`, 'Fiction', '4', '', '', '']);
+  const books = Array.from({ length: 12 }, (_, i) => [`Book ${i}`, `Author ${i}`, 'Fiction', '4', '', '', `https://www.amazon.com/dp/B00000000${i % 10}`]);
   const stubSheets = (page) => page.route(/sheets\.googleapis\.com/, (route) =>
     route.fulfill({ contentType: 'application/json', body: JSON.stringify({ values: [['Title', 'Author', 'Category'], ...books] }) }));
 
@@ -109,21 +109,19 @@ test.describe('Books page', () => {
       await stubSheets(page);
       await page.setViewportSize({ width, height: 900 });
       await page.goto('/books.html');
-      await page.waitForSelector('.book-cover-item');
+      await page.waitForSelector('.book');
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow).toBeLessThanOrEqual(0);
     });
   }
 
-  test('book covers can be opened with the keyboard', async ({ page }) => {
+  test('each book is one stop for the keyboard: its title, which leads to the book', async ({ page }) => {
     await stubSheets(page);
     await page.goto('/books.html');
-    const cover = page.locator('.book-cover-item').first();
-    await cover.focus();
-    expect(await cover.evaluate((el) => el === document.activeElement)).toBe(true);
-    await page.keyboard.press('Enter');
-    await expect(page.locator('.book-detail-panel.visible')).toHaveCount(1);
-    await expect(cover).toHaveAttribute('aria-expanded', 'true');
+    await page.waitForSelector('.book');
+    const stops = await page.locator('.book').first().evaluate((book) =>
+      [...book.querySelectorAll('a')].filter((a) => a.tabIndex >= 0).map((a) => [a.textContent.trim(), a.getAttribute('href')]));
+    expect(stops).toEqual([['Book 0', 'https://www.amazon.com/dp/B000000000']]);
   });
 });
 
@@ -308,7 +306,7 @@ test.describe('Food admin add form', () => {
 });
 
 test.describe('Sheets API errors', () => {
-  for (const [path, grid, message] of [['/books.html', '#booksGrid', 'Unable to load books.'], ['/gear.html', '#gearGrid', 'Unable to load gear.']]) {
+  for (const [path, grid, message] of [['/books.html', 'main', 'The list didn’t load.'], ['/gear.html', '#gearGrid', 'The list didn’t load.']]) {
     test(`${path} shows the load error when the Sheets API returns an error`, async ({ page }) => {
       await page.route(/sheets\.googleapis\.com/, (route) => route.fulfill({
         status: 403, contentType: 'application/json',
@@ -403,49 +401,18 @@ test.describe('Dark mode contrast', () => {
     expect(await contrastOf(page.locator('.city-multiple span').first())).toBeGreaterThanOrEqual(4.5);
   });
 
-  test('active category pill, its count and the Amazon button on the books page', async ({ page }) => {
+  test('active category pill, its count, and a book\'s title and author on the books page', async ({ page }) => {
     await page.goto('/books.html');
-    expect(await contrastOf(page.locator('.category-pill.active').first())).toBeGreaterThanOrEqual(3);
-    expect(await contrastOf(page.locator('.category-pill.active .count').first())).toBeGreaterThanOrEqual(3);
-    await page.locator('.book-cover-item').first().click();
-    expect(await contrastOf(page.locator('.btn-amazon'))).toBeGreaterThanOrEqual(3);
+    await page.waitForSelector('.book');
+    expect(await contrastOf(page.locator('.category-pill.active').first())).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastOf(page.locator('.category-pill.active .count').first())).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastOf(page.locator('.book-title').first())).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastOf(page.locator('.book-author').first())).toBeGreaterThanOrEqual(4.5);
   });
 
   test('home-city count badge on the food page', async ({ page }) => {
     await page.goto('/food.html');
     expect(await contrastOf(page.locator('.city-tab.home-base.active .city-count'))).toBeGreaterThanOrEqual(3);
-  });
-});
-
-test.describe('Books detail panel scrolling', () => {
-  const books = Array.from({ length: 30 }, (_, i) => [`Book ${i}`, `Author ${i}`, 'Fiction', '4', 'Read', 'Some notes', '']);
-  test.beforeEach(async ({ page }) => {
-    await page.route(/sheets\.googleapis\.com/, (route) =>
-      route.fulfill({ contentType: 'application/json', body: JSON.stringify({ values: [['Title', 'Author', 'Category'], ...books] }) }));
-    await page.setViewportSize({ width: 375, height: 667 });
-    await page.goto('/books.html');
-  });
-
-  const panelVsNav = (page) => page.evaluate(() => ({
-    navBottom: document.querySelector('.navbar').getBoundingClientRect().bottom,
-    panel: document.querySelector('.book-detail-panel.visible').getBoundingClientRect().toJSON()
-  }));
-
-  test('opening a second book does not hide its panel under the sticky nav', async ({ page }) => {
-    await page.locator('.book-cover-item').nth(0).click();
-    await page.waitForTimeout(800);
-    await page.locator('.book-cover-item').nth(14).click();
-    await page.waitForTimeout(1000);
-    const { navBottom, panel } = await panelVsNav(page);
-    expect(panel.top).toBeGreaterThanOrEqual(navBottom);
-  });
-
-  test('a panel below the fold is scrolled into view', async ({ page }) => {
-    await page.locator('.book-cover-item').nth(14).click();
-    await page.waitForTimeout(1000);
-    const { navBottom, panel } = await panelVsNav(page);
-    expect(panel.top).toBeGreaterThanOrEqual(navBottom);
-    expect(panel.top).toBeLessThan(667);
   });
 });
 

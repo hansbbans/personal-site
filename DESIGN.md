@@ -19,8 +19,9 @@ two inks on blueprint blue. Nothing else gets a color.
 | `--wash` | `#eef0fb` | `#161e60` | Highlighted row, image placeholder |
 | `--red` | `#cc3216` | `#ff806a` | Favorites and "you are here" only |
 
-Red is rare on purpose. It marks a favorite restaurant, the current page in
-the navigation, the selected city or filter, and the thing under the pointer.
+Red is rare on purpose. It marks a favorite, the current page in the
+navigation, the city being asked about, and a small link under the pointer.
+A chosen filter is blue, so a favorite stays the loudest thing in a list.
 If red starts showing up as decoration, it stops meaning anything.
 
 ## Type
@@ -46,6 +47,34 @@ with no map tiles. The home page shows one small map per city; the food page
 shows a large one tied to the list (hover a row and its dot lights up, and the
 other way round). The Google street map is restyled in the same two inks and
 swaps in for the dot map on request.
+
+## Lists and links
+
+- A list is rows separated by hairlines. Books are the one exception: covers
+  standing on a hairline, each with its title and author underneath.
+- Anything that goes somewhere is underlined: thin and quiet for names in a
+  list, blue for links in running text.
+- Filters (kinds of food, kinds of book, years of photos) are one row of plain
+  words with counts. On a phone the cities scroll sideways on a single line.
+
+## Nothing moves while a page loads
+
+Food, gear and books are drawn from data after the page arrives. So that
+nothing on screen jumps when they land:
+
+- City names, counts and the photo year buttons are written into the HTML.
+  `npm run sync` (`scripts/sync-static.js`) rewrites them from
+  `data/food-data.json` and `photos.html`, and a unit test fails when they drift.
+- The loading line stands outside the list and holds a screen of room.
+- Squares for maps and covers have their shape before they are filled.
+
+## Photos
+
+Every photo has four sizes in `images/optimized/`: `small` (400px on the long
+edge), `medium` (800), `large` (1200) for the grid, chosen by the browser
+from `srcset`, and `xlarge` (2048) for the enlarged view. The full-size
+original stays in `src` for the admin tool and as a fallback; the site only
+loads it on a very large screen or when a sized file is missing.
 
 ## What to keep out
 

@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Hans's food guide: restaurants worth a trip in NYC, Tokyo, Paris, and more.">
+    <meta name="description" content="Where Hans Cho eats in New York, Paris, Tokyo and other cities, as a list and as a map.">
     <meta property="og:title" content="Food — Hans Cho">
-    <meta property="og:description" content="Hans's food guide: restaurants worth a trip in NYC, Tokyo, Paris, and more.">
+    <meta property="og:description" content="Where Hans Cho eats in New York, Paris, Tokyo and other cities, as a list and as a map.">
     <meta property="og:type" content="website">
     <meta property="og:image" content="https://hanscho.com/images/optimized/large/R0002049.jpg">
     <meta property="og:image:alt" content="Eiffel Tower viewed from the Seine under cloudy skies">
@@ -35,6 +35,7 @@
             <div class="navbar-inner">
                 <a href="index.html" class="nav-brand">Hans Cho</a>
                 <ul class="nav-menu" id="nav-menu">
+                    <li class="nav-home"><a href="index.html">Home</a></li>
                     <li><a href="food.html" class="active" aria-current="page">Food</a></li>
                     <li><a href="gear.html">Gear</a></li>
                     <li><a href="books.html">Books</a></li>
@@ -48,7 +49,7 @@
                         <path d="M10 1.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor"></path>
                     </svg>
                 </button>
-                <button class="mobile-menu-toggle" aria-label="Toggle menu" aria-controls="nav-menu">
+                <button class="mobile-menu-toggle" aria-controls="nav-menu">
                     <span class="when-closed">Menu</span><span class="when-open">Close</span>
                 </button>
             </div>
@@ -97,10 +98,11 @@
                 <div class="category-filters" id="mainCategoryFilters" hidden></div>
                 <div class="category-filters subcategory-filters hidden" id="subcategoryFilters"></div>
                 <p class="food-stats" id="foodStats" hidden></p>
+                <p class="map-jump" hidden><a href="#foodMap">Jump to the map of these places</a></p>
                 <div class="food-grid" id="foodGrid"></div>
             </section>
 
-            <aside class="food-map" aria-label="Map">
+            <aside class="food-map" id="foodMap" aria-label="Map">
                 <div class="dotmap-frame">
                     <div class="dotmap" id="cityDotmap"></div>
                     <p class="dotmap-caption" id="cityDotmapCaption" aria-hidden="true"></p>

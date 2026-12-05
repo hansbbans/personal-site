@@ -121,24 +121,29 @@
     font-weight: 600;
     line-height: 1.4;
 }
+/* The name opens the place in Google Maps; a quiet underline says it is a link */
 .food-card-name a {
     color: var(--ink);
-    text-decoration: none;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+    text-decoration-color: var(--rule);
 }
 .food-card-name a:hover {
     color: var(--red);
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
+    text-decoration-color: currentColor;
 }
+/* A favorite's dot hangs in the margin, so every name starts at the same edge */
+.food-card.is-favorite .food-card-name { position: relative; }
 .food-card.is-favorite .food-card-name::before {
     content: '';
-    display: inline-block;
+    position: absolute;
+    left: -0.85em;
+    top: 0.5em;
     width: 0.5em;
     height: 0.5em;
-    margin-right: 0.45em;
     border-radius: 50%;
     background: var(--red);
-    vertical-align: 0.08em;
 }
 
 /* What to order, set the way a map sets the names of rivers */
@@ -174,6 +179,12 @@
     font-size: 0.9375rem;
     font-weight: 500;
     font-variant-numeric: tabular-nums;
+}
+
+.map-jump {
+    display: none;
+    margin-top: -0.6rem;
+    font-size: 0.875rem;
 }
 
 .food-empty {
@@ -214,6 +225,13 @@
     stroke: transparent;
     stroke-width: 16;
 }
+/* The place being pointed at gets a halo in its own ink */
+.dotmap .dot.is-active {
+    stroke: var(--blue);
+    stroke-width: 18;
+    stroke-opacity: 0.3;
+}
+.dotmap .dot-favorite.is-active { stroke: var(--red); }
 
 .dotmap-caption {
     position: absolute;
@@ -259,15 +277,42 @@
     .food-layout { grid-template-columns: minmax(0, 1fr); }
     .food-map {
         position: static;
-        max-width: 24rem;
-        justify-self: start;
+        max-width: none;
         margin-top: 3rem;
+        scroll-margin-top: 1.5rem;
     }
+    .map-jump { display: block; }
+}
+
+/* Room beside the map for what is said about it */
+@media (min-width: 561px) and (max-width: 800px) {
+    .food-map {
+        display: grid;
+        grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+        column-gap: 2rem;
+        align-content: start;
+    }
+    .food-map .dotmap-frame,
+    .food-map .map-wrapper { grid-area: 1 / 1 / span 4 / 2; }
+    .food-map .dotmap-note { margin-top: 0; }
+}
+@media (max-width: 560px) {
+    .food-map { max-width: 24rem; }
 }
 
 @media (max-width: 600px) {
-    .city-tabs { gap: 0.2rem 1.15rem; }
-    .city-tab { font-size: 1rem; }
+    /* The cities run on one line that scrolls sideways, off the edge of the
+       screen, so the list starts on the first screen */
+    .city-tabs {
+        flex-wrap: nowrap;
+        gap: 0 1.15rem;
+        margin-right: calc(-1 * var(--gutter));
+        padding-right: var(--gutter);
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+    .city-tabs::-webkit-scrollbar { display: none; }
+    .city-tab { flex: none; font-size: 1rem; }
 
     .food-card,
     .food-grid.no-rating .food-card { grid-template-columns: minmax(0, 1fr) auto; }

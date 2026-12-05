@@ -52,7 +52,7 @@ test.describe('Pages hold still while their lists load', () => {
 
       await page.goto(path);
       await page.waitForSelector(path.startsWith('/food') ? '.food-card'
-        : { '/index.html': '.city-multiple svg', '/books.html': '.book-cover-item', '/gear.html': '.gear-category-item', '/photos.html': '.photo-item' }[path]);
+        : { '/index.html': '.city-multiple svg', '/books.html': '.book', '/gear.html': '.gear-category-item', '/photos.html': '.photo-item' }[path]);
       await page.waitForTimeout(500);
       // 0.1 is the most a page may shift and still count as steady; these should not move at all
       expect(await page.evaluate(() => window.layoutShift)).toBeLessThan(0.02);
@@ -93,9 +93,69 @@ test.describe('Food page list and dot map', () => {
 
     await page.locator('.food-card').nth(1).hover();
     await expect(page.locator('.food-card.is-active')).toHaveCount(1);
-    await expect(page.locator('#cityDotmap circle.dot.is-active')).toHaveCount(1);
+    const lit = page.locator('#cityDotmap circle.dot.is-active');
+    await expect(lit).toHaveCount(1);
     const name = (await page.locator('.food-card').nth(1).locator('.food-card-name').textContent()).trim();
     await expect(page.locator('#cityDotmapCaption')).toHaveText(name);
+
+    // The halo is really drawn, and the dot sits on top of its neighbours
+    const look = await lit.evaluate((dot) => ({
+      stroke: getComputedStyle(dot).stroke,
+      onTop: !dot.nextElementSibling || !dot.nextElementSibling.matches('circle.dot')
+    }));
+    expect(look.stroke).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent|none/);
+    expect(look.onTop).toBe(true);
+  });
+
+  test('picking a dot lights up its row and moves focus to it', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/food.html?city=Paris');
+    await page.waitForSelector('.food-card');
+    await page.locator('#cityDotmap circle.dot').first().dispatchEvent('click');
+    const row = page.locator('.food-card.is-active');
+    await expect(row).toHaveCount(1);
+    await expect(row.locator('.food-card-name a')).toBeFocused();
+  });
+
+  test('a favorite is marked without pushing its name out of line', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/food.html?city=Paris');
+    await page.waitForSelector('.food-card.is-favorite');
+    const edges = await page.locator('.food-card-name').evaluateAll((names) => names.map((name) => Math.round(name.getBoundingClientRect().left)));
+    expect(new Set(edges).size).toBe(1);
+  });
+
+  test('a place far outside its city comes last in the list', async ({ page }) => {
+    await page.goto('/food.html?city=New%20Orleans');
+    await page.waitForSelector('.food-card');
+    const note = await page.locator('#cityDotmapNote').textContent();
+    const away = note.match(/\. ([^.]+?) is about \d+ km away/)[1];
+    await expect(page.locator('.food-card').last().locator('.food-card-name')).toHaveText(away);
+  });
+
+  test('on a phone the cities are one line, and a linked city is brought into it', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/food.html?city=Toronto');
+    await page.waitForSelector('.food-card');
+    const row = page.locator('.city-tabs');
+    const tops = await row.locator('.city-tab').evaluateAll((tabs) => tabs.map((tab) => Math.round(tab.getBoundingClientRect().top)));
+    expect(new Set(tops).size).toBe(1);
+    const visible = await row.evaluate((el) => {
+      const tab = el.querySelector('.city-tab.active').getBoundingClientRect();
+      return tab.left >= 0 && tab.right <= window.innerWidth;
+    });
+    expect(visible).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    // The map is a long way down a phone's page, so the list offers a way to it
+    await expect(page.locator('.map-jump a')).toBeVisible();
+  });
+
+  test('when the list cannot be loaded the page says so and offers no map', async ({ page }) => {
+    await page.route(/data\/food-data\.json/, (route) => route.abort());
+    await page.goto('/food.html');
+    await expect(page.locator('#foodGrid')).toContainText('The list didn’t load.');
+    await expect(page.locator('#foodLoading')).toHaveCount(0);
+    await expect(page.locator('.food-map')).toBeHidden();
   });
 
   test('a place far outside its city is left off the map and named in the note', async ({ page }) => {
@@ -169,34 +229,79 @@ test.describe('Gear page', () => {
   });
 });
 
-test.describe('Books page shelves', () => {
-  const books = Array.from({ length: 23 }, (_, i) => [`Book ${i}`, `Author ${i}`, 'Fiction', '', 'Read', '', '']);
-  const stub = (page) => page.route(/sheets\.googleapis\.com/, (route) =>
-    route.fulfill({ contentType: 'application/json', body: JSON.stringify({ values: [['Title', 'Author', 'Category'], ...books] }) }));
+test.describe('Books page', () => {
+  const kinds = ['Fiction', 'Fiction', 'Business'];
+  const books = Array.from({ length: 23 }, (_, i) =>
+    [`Book ${i}`, `Author ${i}`, kinds[i % 3], '', 'Read', '', i === 1 ? '' : `https://www.amazon.com/dp/B00000000${i % 10}`]);
+  // One real cover shape, one blank the size Amazon sends for a missing cover
+  const pixel = Buffer.from('R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==', 'base64');
+  const upright = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="#345"/></svg>';
+  const stub = async (page) => {
+    await page.route(/sheets\.googleapis\.com/, (route) =>
+      route.fulfill({ contentType: 'application/json', body: JSON.stringify({ values: [['Title', 'Author', 'Category'], ...books] }) }));
+    await page.route(/images-na\.ssl-images-amazon\.com/, (route) => (route.request().url().includes('B000000002')
+      ? route.fulfill({ contentType: 'image/gif', body: pixel })
+      : route.fulfill({ contentType: 'image/svg+xml', body: upright })));
+  };
 
-  for (const [width, perShelf] of [[1280, 10], [390, 5]]) {
-    test(`a shelf holds ${perShelf} books at ${width}px and the details open under the picked row`, async ({ page }) => {
+  test('every book is named under its cover, and the title leads to it', async ({ page }) => {
+    await stub(page);
+    await page.goto('/books.html');
+    await page.waitForSelector('.book');
+    await expect(page.locator('.book')).toHaveCount(23);
+    const first = page.locator('.book').first();
+    await expect(first.locator('.book-title')).toHaveText('Book 0');
+    await expect(first.locator('.book-author')).toHaveText('Author 0');
+    await expect(first.locator('.book-title a')).toHaveAttribute('href', 'https://www.amazon.com/dp/B000000000');
+    // A book with no link is still listed, as plain text
+    await expect(page.locator('.book').nth(1).locator('a')).toHaveCount(0);
+    await expect(page.locator('.book').nth(1).locator('.book-title')).toHaveText('Book 1');
+  });
+
+  test('a book with no usable cover gets its title on a board', async ({ page }) => {
+    await stub(page);
+    await page.goto('/books.html');
+    await page.waitForSelector('.book');
+    const blank = page.locator('.book').nth(2);
+    await expect(blank.locator('.book-board')).toBeVisible();
+    await expect(blank.locator('.book-board-title')).toHaveText('Book 2');
+    await expect(blank.locator('img')).toBeHidden();
+    // No link means no cover address either
+    await expect(page.locator('.book').nth(1).locator('.book-board')).toBeVisible();
+    // A real cover shows, without the board
+    await expect(page.locator('.book').first().locator('img')).toBeVisible();
+    await expect(page.locator('.book').first().locator('.book-board')).toBeHidden();
+  });
+
+  for (const [width, least, most] of [[1280, 6, 8], [390, 3, 3]]) {
+    test(`covers stay a readable size at ${width}px`, async ({ page }) => {
       await stub(page);
       await page.setViewportSize({ width, height: 900 });
       await page.goto('/books.html');
-      await page.waitForSelector('.book-cover-item');
-      await expect(page.locator('.shelf-section').first().locator('.book-cover-item')).toHaveCount(perShelf);
-
-      const cover = page.locator('.book-cover-item').nth(perShelf + 1);
-      await cover.click();
-      const panel = page.locator('.book-detail-panel.visible');
-      await expect(panel).toHaveCount(1);
-      await expect(panel).toContainText(`Book ${perShelf + 1}`);
-      // The panel sits directly below the row the cover is in
-      const gap = await page.evaluate((index) => {
-        const picked = document.querySelectorAll('.book-cover-item')[index].getBoundingClientRect();
-        const opened = document.querySelector('.book-detail-panel.visible').getBoundingClientRect();
-        return opened.top - picked.bottom;
-      }, perShelf + 1);
-      expect(gap).toBeGreaterThanOrEqual(0);
-      expect(gap).toBeLessThan(80);
+      await page.waitForSelector('.book');
+      const row = await page.locator('.book').evaluateAll((items) => {
+        const top = items[0].getBoundingClientRect().top;
+        return { perRow: items.filter((item) => Math.abs(item.getBoundingClientRect().top - top) < 2).length,
+          cover: items[0].querySelector('.book-cover').getBoundingClientRect().width };
+      });
+      expect(row.perRow).toBeGreaterThanOrEqual(least);
+      expect(row.perRow).toBeLessThanOrEqual(most);
+      expect(row.cover).toBeGreaterThanOrEqual(88);
     });
   }
+
+  test('picking a kind shows only that kind', async ({ page }) => {
+    await stub(page);
+    await page.goto('/books.html');
+    await page.waitForSelector('.book');
+    const business = page.locator('#categoryFilters .category-pill', { hasText: 'Business' });
+    await business.click();
+    await expect(business).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#categoryFilters .category-pill[aria-pressed="true"]')).toHaveCount(1);
+    await expect(page.locator('.book')).toHaveCount(7);
+    await page.locator('#categoryFilters .category-pill').first().click();
+    await expect(page.locator('.book')).toHaveCount(23);
+  });
 });
 
 test.describe('Photos page', () => {
@@ -280,6 +385,42 @@ test.describe('Photos page', () => {
     await page.goto('/photos.html');
     const years = (await page.locator('.photo-item .photo-year').allTextContents()).map(Number);
     expect(years).toEqual([...years].sort((a, b) => b - a));
+  });
+});
+
+test.describe('Phone menu', () => {
+  test('the open menu keeps the keyboard inside it and offers a way home', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/food.html');
+    await page.waitForSelector('.food-card');
+    const toggle = page.locator('.mobile-menu-toggle');
+    await expect(toggle).toHaveAccessibleName('Menu');
+    await toggle.click();
+    await expect(toggle).toHaveAccessibleName('Close');
+    await expect(page.locator('.nav-menu a').first()).toBeFocused();
+    await expect(page.locator('.nav-menu a').first()).toHaveText('Home');
+
+    // Tab through more stops than the menu has: focus never lands behind it
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press('Tab');
+      const inside = await page.evaluate(() => {
+        const el = document.activeElement;
+        return el === document.body || Boolean(el.closest('.nav-menu, .mobile-menu-toggle'));
+      });
+      expect(inside).toBe(true);
+    }
+
+    // Closing gives the page back
+    await page.keyboard.press('Escape');
+    await expect(toggle).toBeFocused();
+    expect(await page.evaluate(() => document.querySelector('main').inert)).toBe(false);
+  });
+
+  test('on a wide screen the menu has no Home item; the name is the way home', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/about.html');
+    await expect(page.locator('.nav-menu .nav-home')).toBeHidden();
+    await expect(page.locator('.nav-brand')).toHaveAttribute('href', 'index.html');
   });
 });
 
