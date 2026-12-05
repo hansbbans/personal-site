@@ -350,6 +350,10 @@ button { cursor: pointer; }
 
 .marked { color: var(--red); }
 
+/* The city in "Where should I eat in ...?" changes, so it gets a line to
+   itself and the question keeps its height whatever the city */
+.question .city-line { display: block; }
+
 /* Label in the margin, content at the indent */
 .entry {
     display: grid;

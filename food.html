@@ -55,7 +55,7 @@
 
     <main class="wrap">
         <header class="page-head">
-            <h1 class="question">Where should I eat in <span class="marked" id="cityHeading">NYC</span>?</h1>
+            <h1 class="question">Where should I eat in <span class="city-line"><span class="marked" id="cityHeading">NYC</span>?</span></h1>
             <p class="answer">Places I love eating at. Pick a city:</p>
             <div class="city-tabs answer answer-wide">
                 <button class="city-tab active home-base" data-city="0">NYC</button>
@@ -73,13 +73,6 @@
                 <div class="food-grid" id="foodGrid">
                     <p class="loading-message">Loading restaurants&hellip;</p>
                 </div>
-
-                <p class="food-actions">
-                    Take the list with you:
-                    <button class="action-btn" id="downloadCSV" type="button">download it as a CSV</button>
-                    or
-                    <button class="action-btn" id="saveToMaps" type="button">save it to Google Maps</button>.
-                </p>
             </section>
 
             <aside class="food-map" aria-label="Map">
@@ -87,13 +80,19 @@
                     <div class="dotmap" id="cityDotmap"></div>
                     <p class="dotmap-caption" id="cityDotmapCaption" aria-hidden="true"></p>
                 </div>
-                <p class="dotmap-note" id="cityDotmapNote"></p>
-                <div class="map-section">
-                    <button class="map-toggle" id="mapToggle" type="button" aria-expanded="false" aria-controls="mapWrapper">Show street map</button>
-                    <div class="map-wrapper" id="mapWrapper">
-                        <div id="map" class="map-container"></div>
-                    </div>
+                <div class="map-wrapper" id="mapWrapper">
+                    <div id="map" class="map-container"></div>
                 </div>
+                <p class="dotmap-note" id="cityDotmapNote"></p>
+                <p class="map-section">
+                    <button class="map-toggle" id="mapToggle" type="button" aria-expanded="false" aria-controls="mapWrapper">Show street map</button>
+                </p>
+                <p class="food-actions">
+                    Take the list with you:
+                    <button class="action-btn" id="downloadCSV" type="button">download it as a CSV</button>
+                    or
+                    <button class="action-btn" id="saveToMaps" type="button">save it to Google Maps</button>.
+                </p>
             </aside>
         </div>
     </main>

@@ -162,8 +162,10 @@
 }
 
 .food-actions {
-    margin-top: 2.25rem;
-    font-size: 0.9375rem;
+    margin-top: 1.25rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--rule);
+    font-size: 0.875rem;
     color: var(--soft);
 }
 .action-btn,
@@ -207,16 +209,18 @@
 }
 
 .map-section {
-    margin-top: 0.75rem;
+    margin-top: 0.6rem;
     font-size: 0.875rem;
 }
+/* The street map swaps in for the dot map, in the same square */
 .map-wrapper {
     display: none;
-    margin-top: 0.75rem;
+    aspect-ratio: 1;
     border: 1px solid var(--rule);
 }
 .map-wrapper.visible { display: block; }
-.map-container { height: 22rem; }
+.food-map.showing-streets .dotmap-frame { display: none; }
+.map-container { height: 100%; }
 .map-unavailable {
     padding: 2rem;
     text-align: center;
@@ -228,13 +232,14 @@
     .food-map {
         position: static;
         order: -1;
-        max-width: 24rem;
-        margin-bottom: 2rem;
+        max-width: 22rem;
+        margin-bottom: 2.25rem;
     }
 }
 
 @media (max-width: 600px) {
     .city-tabs { gap: 0.35rem 1.25rem; }
+    .food-map { max-width: 17rem; }
 
     .food-card { grid-template-columns: minmax(0, 1fr) auto; }
     .food-card-body { grid-column: 1; }

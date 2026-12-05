@@ -63,7 +63,9 @@ function setupMapToggle() {
         toggle.classList.toggle('active', mapVisible);
         wrapper.classList.toggle('visible', mapVisible);
         toggle.setAttribute('aria-expanded', mapVisible ? 'true' : 'false');
-        toggle.textContent = mapVisible ? 'Hide street map' : 'Show street map';
+        toggle.textContent = mapVisible ? 'Back to the dot map' : 'Show street map';
+        // The street map takes the dot map's place rather than stacking under it
+        toggle.closest('.food-map')?.classList.toggle('showing-streets', mapVisible);
 
         // Trigger map resize when shown
         if (mapVisible && map) {
