@@ -65,20 +65,25 @@ function renderGear() {
         sortedCategories.map((category) => {
             const items = grouped.get(category) || [];
             return '<section class="gear-category-group">' +
-                '<h3 class="gear-category-title">' + escapeHtml(formatCategoryLabel(category)) + '</h3>' +
-                '<ol class="gear-category-list">' +
+                '<h2 class="gear-category-title">' + escapeHtml(formatCategoryLabel(category)) +
+                    ' <span class="gear-category-count">' + items.length + (items.length === 1 ? ' thing' : ' things') + '</span></h2>' +
+                '<ul class="gear-category-list">' +
                     items.map((item) => {
                         const link = getSafeExternalUrl(item.amazonLink);
                         const itemName = escapeHtml(item.name);
-                        const description = item.description
-                            ? '<span class="gear-item-description"> — ' + escapeHtml(item.description) + '</span>'
-                            : '';
                         const itemLabel = link
                             ? '<a href="' + escapeAttr(link) + '" target="_blank" rel="noopener">' + itemName + '</a>'
-                            : '<span>' + itemName + '</span>';
-                        return '<li class="gear-category-item">' + itemLabel + description + '</li>';
+                            : itemName;
+                        const badge = item.badge
+                            ? '<span class="gear-item-badge">' + escapeHtml(item.badge) + '</span>'
+                            : '';
+                        const description = item.description
+                            ? '<span class="gear-item-description">' + escapeHtml(item.description) + '</span>'
+                            : '';
+                        return '<li class="gear-category-item"><span class="gear-item-name">' + itemLabel + '</span>' +
+                            badge + description + '</li>';
                     }).join('') +
-                '</ol>' +
+                '</ul>' +
             '</section>';
         }).join('') +
     '</div>';

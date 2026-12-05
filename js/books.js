@@ -25,37 +25,8 @@ const BooksCategoryFilterUtils = window.CategoryFilterUtils || {
     }
 };
 
-// Category emoji mapping
-const CATEGORY_EMOJI = {
-    'fiction': '📖',
-    'non-fiction': '📰',
-    'sci-fi': '🚀',
-    'fantasy': '🐉',
-    'christian': '✝️',
-    'business': '💼',
-    'self-help': '🧠',
-    'biography': '👤',
-    'history': '🏛️',
-    'memoir': '📝',
-    'philosophy': '🤔',
-    'science': '🔬',
-    'psychology': '🧩',
-    'default': '📚'
-};
-
-// Spine color palette — rich, varied, legible with white text
-const SPINE_COLORS = [
-    '#1B4332', '#2D6A4F', '#40916C',
-    '#023E8A', '#0353A4', '#1565C0',
-    '#4A1942', '#6A0572', '#7B2D8B',
-    '#7D1E1E', '#9B2226', '#7F1D1D',
-    '#5C3317', '#7F4F24', '#936639',
-    '#1A1A2E', '#2C3E50', '#37474F',
-    '#3E1F47', '#4527A0', '#283593',
-    '#0D3B66', '#1A3A4A', '#006064',
-    '#4E342E', '#6D4C41', '#5D4037',
-    '#1B5E20', '#33691E', '#004D40',
-];
+// Board colors for books without a cover image: shades of the site's blue
+const SPINE_COLORS = ['#2336d8', '#1c2bb0', '#3d4fe0', '#2a3cc4'];
 
 // State
 let currentCategory = 'all';
@@ -63,12 +34,6 @@ let booksData = [];
 let activeBookIndex = null;
 
 const BOOKS_PER_SHELF = 10;
-
-function getCategoryEmoji(category) {
-    if (!category) return CATEGORY_EMOJI.default;
-    const key = category.toLowerCase().trim();
-    return CATEGORY_EMOJI[key] || CATEGORY_EMOJI.default;
-}
 
 function hashStr(str) {
     let hash = 0;
@@ -147,9 +112,8 @@ function renderCategoryFilters() {
             All <span class="count">${booksData.length}</span>
         </button>
         ${sorted.map(([cat, count]) => `
-            <button class="category-pill" data-category="${cat}">
-                <span class="category-emoji">${getCategoryEmoji(cat)}</span>
-                ${cat}
+            <button class="category-pill" data-category="${escapeAttr(cat)}">
+                ${escapeHtml(cat)}
                 <span class="count">${count}</span>
             </button>
         `).join('')}
@@ -178,17 +142,14 @@ function renderBooks() {
     const stats = document.getElementById('booksStats');
 
     if (currentCategory === 'all') {
-        stats.textContent = `${booksData.length} books`;
+        stats.textContent = `${booksData.length} books.`;
     } else {
-        stats.textContent = `${books.length} of ${booksData.length} books`;
+        stats.textContent = `${books.length} of ${booksData.length} books.`;
     }
 
     if (books.length === 0) {
         grid.innerHTML = `
-            <div class="books-empty">
-                <div class="books-empty-icon">📚</div>
-                <div class="books-empty-text">No books in this category yet</div>
-            </div>
+            <p class="books-empty">No books in this category yet.</p>
         `;
         return;
     }
@@ -222,8 +183,7 @@ function renderBooks() {
                                      title="${escapeAttr(book.title)} — ${escapeAttr(book.author)}">
                                     ${book.coverUrl ? `
                                     <div class="book-cover-face">
-                                        <img src="${book.coverUrl}" alt="${escapeAttr(book.title)}" loading="lazy"
-                                             onerror="this.closest('.book-cover-face').style.display='none'; const fallback = this.closest('.book-cover-item').querySelector('.book-cover-fallback'); if (fallback) fallback.style.display='flex';">
+                                        <img src="${book.coverUrl}" alt="${escapeAttr(book.title)}" loading="lazy">
                                     </div>
                                     <div class="book-cover-fallback" style="display:none;">
                                         <span class="book-cover-fallback-title">${escapeHtml(book.title)}</span>
@@ -233,7 +193,7 @@ function renderBooks() {
                                         <span class="book-cover-fallback-title">${escapeHtml(book.title)}</span>
                                         <span class="book-cover-fallback-author">${escapeHtml(book.author)}</span>
                                     </div>`}
-                                    ${book.rating && book.rating >= 4.5 ? '<div class="book-cover-star">★</div>' : ''}
+                                    ${book.rating && book.rating >= 4.5 ? '<div class="book-cover-star" title="Rated 4.5 or higher"></div>' : ''}
                                 </div>
                             `;
                         }).join('')}
@@ -244,6 +204,20 @@ function renderBooks() {
             `).join('')}
         </div>
     `;
+
+    // A missing cover either fails to load or arrives as a 1x1 blank;
+    // either way, show the title board instead.
+    grid.querySelectorAll('.book-cover-face img').forEach((img) => {
+        const showBoard = () => {
+            img.closest('.book-cover-face').style.display = 'none';
+            const fallback = img.closest('.book-cover-item').querySelector('.book-cover-fallback');
+            if (fallback) fallback.style.display = 'flex';
+        };
+        const check = () => { if (img.naturalWidth < 20) showBoard(); };
+        img.addEventListener('error', showBoard);
+        img.addEventListener('load', check);
+        if (img.complete && img.naturalWidth > 0) check();
+    });
 
     // Attach click handlers
     grid.querySelectorAll('.book-cover-item').forEach(spine => {
@@ -332,31 +306,32 @@ function handleSpineClick(bookIdx, shelfIdx, books) {
 function renderDetailPanel(book) {
     const statusLower = (book.status || '').toLowerCase();
     const statusBadge = statusLower === 'reading'
-        ? `<span class="book-card-status reading">📖 Reading</span>`
+        ? `<span class="book-card-status reading">Reading now</span>`
         : statusLower === 'to read'
-            ? `<span class="book-card-status to-read">📚 To Read</span>`
+            ? `<span class="book-card-status to-read">To read</span>`
             : '';
+    const link = /^https?:\/\//i.test(book.amazonLink || '') ? book.amazonLink : '';
 
     return `
         <div class="book-detail-inner">
             <div class="book-detail-cover">
                 ${book.coverUrl
-                    ? `<img src="${book.coverUrl}" alt="${escapeAttr(book.title)}" onerror="this.parentElement.innerHTML='<span class=\\'detail-cover-placeholder\\'>📖</span>'">`
-                    : `<span class="detail-cover-placeholder">📖</span>`
+                    ? `<img src="${escapeAttr(book.coverUrl)}" alt="" onerror="this.parentElement.innerHTML='<span class=\\'detail-cover-placeholder\\'></span>'">`
+                    : `<span class="detail-cover-placeholder"></span>`
                 }
             </div>
             <div class="book-detail-body">
                 <h3 class="book-detail-title">${escapeHtml(book.title)}</h3>
                 <p class="book-detail-author">by ${escapeHtml(book.author)}</p>
-                <div class="book-detail-meta">
-                    ${book.category ? `<span class="book-card-category">${getCategoryEmoji(book.category)} ${escapeHtml(book.category)}</span>` : ''}
-                    ${book.rating ? `<span class="book-card-rating">⭐ ${book.rating}</span>` : ''}
+                <p class="book-detail-meta">
+                    ${book.category ? `<span class="book-card-category">${escapeHtml(book.category)}</span>` : ''}
+                    ${book.rating ? `<span class="book-card-rating">Rated ${book.rating} out of 5</span>` : ''}
                     ${statusBadge}
-                </div>
+                </p>
                 ${book.notes ? `<p class="book-detail-notes">${escapeHtml(book.notes)}</p>` : ''}
                 <div class="book-detail-actions">
-                    ${book.amazonLink ? `<a href="${book.amazonLink}" target="_blank" rel="noopener" class="btn-amazon">View on Amazon →</a>` : ''}
-                    <button class="btn-close-detail">✕ Close</button>
+                    ${link ? `<a href="${escapeAttr(link)}" target="_blank" rel="noopener" class="btn-amazon">View on Amazon</a>` : ''}
+                    <button class="btn-close-detail" type="button">Close</button>
                 </div>
             </div>
         </div>
