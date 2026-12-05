@@ -79,6 +79,13 @@ original stays in `src` for the admin tool and as a fallback; the site only
 loads it on a very large screen or when a sized file is missing.
 `./optimize-images.sh` makes whichever sizes a photo doesn't have yet.
 
+## Motion
+
+One thing moves. On the food page, changing city sends each dot from the
+nearest dot of the city just left to its own place, in about half a second:
+the same ink, rearranged. It is skipped when the visitor has asked for
+reduced motion. Nothing else on the site animates.
+
 ## What to keep out
 
 Emoji, cards, pills, drop shadows, gradients, rounded boxes, hover-lift,

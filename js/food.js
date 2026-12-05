@@ -349,6 +349,8 @@ function renderDotMap() {
     if (!container || !city) return;
 
     const places = city.restaurants || [];
+    // Where the dots of the city being left were, for moveDots() below
+    const before = [...cityDots.values()].map((dot) => ({ x: Number(dot.getAttribute('cx')), y: Number(dot.getAttribute('cy')) }));
     // Drawn at the size it is shown, so the scale bar's lettering stays legible
     const size = Math.max(240, Math.round(container.clientWidth) || 480);
     const drawn = DotMap.render(container, places, {
@@ -360,6 +362,7 @@ function renderDotMap() {
     cityDots = drawn.dots;
     cityAway = new Set(drawn.away.map(({ place }) => place));
     raisedDot = null;
+    moveDots(before);
 
     cityDots.forEach((dot, place) => {
         const index = placeIndex.get(place);
@@ -382,6 +385,30 @@ function renderDotMap() {
         });
         note.textContent = sentences.join(' ');
     }
+}
+
+// Changing city, the same ink rearranges itself: each dot of the new city
+// starts from the nearest dot of the city just left and travels to its own
+// place. A city with more places than the last one fades the extra dots in.
+function moveDots(before) {
+    if (before.length === 0 || prefersReducedMotion()) return;
+    const free = [...before];
+    const timing = { duration: 520, easing: 'cubic-bezier(0.3, 0.7, 0.2, 1)' };
+    cityDots.forEach((dot) => {
+        if (typeof dot.animate !== 'function') return;
+        if (free.length === 0) {
+            dot.animate([{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }], timing);
+            return;
+        }
+        const x = Number(dot.getAttribute('cx'));
+        const y = Number(dot.getAttribute('cy'));
+        let nearest = 0;
+        free.forEach((spot, i) => {
+            if (Math.hypot(spot.x - x, spot.y - y) < Math.hypot(free[nearest].x - x, free[nearest].y - y)) nearest = i;
+        });
+        const [start] = free.splice(nearest, 1);
+        dot.animate([{ transform: `translate(${start.x - x}px, ${start.y - y}px)` }, { transform: 'translate(0, 0)' }], timing);
+    });
 }
 
 function prefersReducedMotion() {

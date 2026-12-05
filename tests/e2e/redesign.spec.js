@@ -129,6 +129,34 @@ test.describe('Food page list and dot map', () => {
     expect(await stack()).toEqual(before);
   });
 
+  test('changing city moves the dots to their new places, unless motion is turned down', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/food.html');
+    await page.waitForSelector('.food-card');
+    const moving = () => page.evaluate(() => document.getAnimations().filter((a) => a.effect.target.matches('.dot')).length);
+    // Nothing moves on the way in
+    expect(await moving()).toBe(0);
+
+    await page.locator('.city-tab', { hasText: 'Tokyo' }).click();
+    expect(await moving()).toBe(await page.locator('#cityDotmap circle.dot').count());
+
+    // Each dot comes to rest where the map says it is
+    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+    const offBy = await page.locator('#cityDotmap circle.dot').evaluateAll((dots) => Math.max(...dots.map((dot) => {
+      const svg = dot.ownerSVGElement;
+      const frame = svg.getBoundingClientRect();
+      const scale = frame.width / svg.viewBox.baseVal.width;
+      const box = dot.getBoundingClientRect();
+      return Math.abs(box.left + box.width / 2 - frame.left - Number(dot.getAttribute('cx')) * scale);
+    })));
+    expect(offBy).toBeLessThan(1);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.locator('.city-tab', { hasText: 'Paris' }).click();
+    await expect(page.locator('#cityHeading')).toHaveText('Paris');
+    expect(await moving()).toBe(0);
+  });
+
   test('a filter does not repeat its own name beside every place', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/food.html');
