@@ -7,10 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '../..');
-const source = fs.readFileSync(path.join(root, 'js/photo-loader.js'), 'utf8');
-const { photoSrcset, setUpPhoto, PHOTO_GRID_SIZES } = new Function(
-  `${source}\nreturn { photoSrcset, setUpPhoto, PHOTO_GRID_SIZES };`
-)();
+const { photoSrcset, setUpPhoto, PHOTO_GRID_SIZES } = require('../../js/photo-loader.js');
 
 const photo = (attrs) => {
   document.body.innerHTML = `<div class="photo-item"><img ${attrs} alt="Photo" loading="lazy"></div>`;

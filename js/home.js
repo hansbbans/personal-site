@@ -1,5 +1,7 @@
 // Home page: draws one small dot map per city from the food guide's data.
-// Pointing at a city puts its name into the question above.
+// Pointing at a city puts its name into the question above. The page already
+// lists the cities with an empty square each, so the maps land without
+// moving anything.
 document.addEventListener('DOMContentLoaded', async () => {
     const list = document.getElementById('cityMultiples');
     const question = document.getElementById('foodQuestion');
@@ -28,7 +30,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const total = cities.reduce((sum, city) => sum + (city.restaurants?.length || 0), 0);
         if (count) count.textContent = `${total} places in ${cities.length} cities`;
 
-        cities.forEach((city) => {
+        const items = cities.map((city) => {
             const places = city.restaurants || [];
             const item = document.createElement('li');
             const link = document.createElement('a');
@@ -54,14 +56,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             link.addEventListener('pointerenter', () => ask(city.name));
             link.addEventListener('focus', () => ask(city.name));
             item.appendChild(link);
-            list.appendChild(item);
+            return item;
         });
+        list.replaceChildren(...items);
 
         // The question as friends actually ask it, when that city is in the guide
         const asked = questionCity.textContent.trim();
         ask(cities.some((city) => city.name === asked) ? asked : cities[0].name);
     } catch (error) {
+        // The city links still work; only the empty squares go
         console.warn('Could not draw the city maps:', error);
-        list.remove();
+        list.classList.add('no-maps');
     }
 });

@@ -395,7 +395,7 @@ test.describe('Dark mode contrast', () => {
 
   test('questions, the marked city and the answers on the home page', async ({ page }) => {
     await page.goto('/index.html');
-    await page.waitForSelector('.city-multiple');
+    await page.waitForSelector('.city-multiple svg');
     // Large display type needs 3:1, running text 4.5:1
     expect(await contrastOf(page.locator('.qa .question a').first())).toBeGreaterThanOrEqual(3);
     expect(await contrastOf(page.locator('#foodQuestionCity'))).toBeGreaterThanOrEqual(3);

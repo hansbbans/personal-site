@@ -91,7 +91,10 @@ async function loadRestaurantData() {
     } catch (error) {
         console.error('Error loading restaurant data:', error);
         document.getElementById('foodGrid').innerHTML =
-            '<p class="loading-message">Unable to load restaurants. Error: ' + escapeHtml(error.message) + '</p>';
+            '<p class="list-message">Unable to load restaurants. Error: ' + escapeHtml(error.message) + '</p>';
+    } finally {
+        // The list, or the reason there is none, takes the loading line's place
+        document.getElementById('foodLoading')?.remove();
     }
 }
 

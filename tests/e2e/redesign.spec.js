@@ -4,7 +4,7 @@ const { test, expect } = require('@playwright/test');
 test.describe('Home page', () => {
   test('pointing at a city puts it in the question and links to its list', async ({ page }) => {
     await page.goto('/index.html');
-    await page.waitForSelector('.city-multiple');
+    await page.waitForSelector('.city-multiple svg');
     await expect(page.locator('.city-multiple')).toHaveCount(12);
     await expect(page.locator('#foodQuestionCity')).toHaveText('NYC');
 
@@ -22,6 +22,60 @@ test.describe('Home page', () => {
     await expect(page.locator('#cityHeading')).toHaveText('Mexico City');
     await expect(page.locator('.city-tab.active')).toContainText('Mexico City');
     await expect(page.locator('#cityCount')).toHaveText(String(await page.locator('.food-card').count()));
+  });
+});
+
+test.describe('Pages hold still while their lists load', () => {
+  const gear = [['Name', 'Category', 'Description', 'Badge', 'Amazon Link'],
+    ...Array.from({ length: 12 }, (_, i) => [`Thing ${i}`, i % 2 ? 'Carry' : 'Desk', 'A note about it', '', ''])];
+  const books = [['Title', 'Author', 'Category'],
+    ...Array.from({ length: 23 }, (_, i) => [`Book ${i}`, `Author ${i}`, ['Fiction', 'Non-Fiction', 'Business', 'Theology'][i % 4]])];
+
+  for (const path of ['/index.html', '/food.html', '/food.html?city=Tokyo', '/books.html', '/gear.html', '/photos.html']) {
+    test(`${path} does not shift`, async ({ page, browserName }) => {
+      test.skip(browserName !== 'chromium', 'Only Chromium reports layout shifts');
+      await page.route(/maps\.googleapis\.com/, (route) => route.abort());
+      // Data that arrives after the first paint, as it does for a real visitor
+      const late = (body) => async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return body ? route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) }) : route.continue();
+      };
+      await page.route(/data\/food-data\.json/, late());
+      await page.route(/sheets\.googleapis\.com/, (route) =>
+        late({ values: path === '/gear.html' ? gear : books })(route));
+      await page.addInitScript(() => {
+        window.layoutShift = 0;
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) if (!entry.hadRecentInput) window.layoutShift += entry.value;
+        }).observe({ type: 'layout-shift', buffered: true });
+      });
+
+      await page.goto(path);
+      await page.waitForSelector(path.startsWith('/food') ? '.food-card'
+        : { '/index.html': '.city-multiple svg', '/books.html': '.book-cover-item', '/gear.html': '.gear-category-item', '/photos.html': '.photo-item' }[path]);
+      await page.waitForTimeout(500);
+      // 0.1 is the most a page may shift and still count as steady; these should not move at all
+      expect(await page.evaluate(() => window.layoutShift)).toBeLessThan(0.02);
+    });
+  }
+
+  test('a link to one city shows that city before the list arrives', async ({ page }) => {
+    await page.route(/maps\.googleapis\.com/, (route) => route.abort());
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await page.route(/data\/food-data\.json/, async (route) => { await held; await route.continue(); });
+    await page.goto('/food.html?city=tokyo');
+
+    await expect(page.locator('#foodLoading')).toBeVisible();
+    await expect(page.locator('#cityHeading')).toHaveText('Tokyo');
+    await expect(page.locator('.city-tab.active')).toContainText('Tokyo');
+    const count = await page.locator('#cityCount').textContent();
+
+    release();
+    await page.waitForSelector('.food-card');
+    await expect(page.locator('#foodLoading')).toHaveCount(0);
+    await expect(page.locator('#cityHeading')).toHaveText('Tokyo');
+    await expect(page.locator('.food-card')).toHaveCount(Number(count));
   });
 });
 

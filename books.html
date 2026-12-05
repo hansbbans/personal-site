@@ -23,6 +23,7 @@
         } catch (e) {}
     })();</script>
     <link rel="preload" href="fonts/besley-italic-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/besley-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="fonts/libre-franklin-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="css/style.css?v=20261205">
     <link rel="stylesheet" href="css/books.css?v=20261205">
@@ -60,16 +61,13 @@
             <p class="answer">One of these. Mostly novels, with some non-fiction, business and theology. Pick a cover to see what it is.</p>
         </header>
 
-        <div class="books-toolbar">
-            <div class="category-filters" id="categoryFilters">
-                <button class="category-pill active" data-category="all">All</button>
-            </div>
-            <p class="books-stats" id="booksStats"></p>
+        <p class="loading-message" id="booksLoading">Loading books&hellip;</p>
+        <div class="books-toolbar" id="booksToolbar" hidden>
+            <div class="category-filters" id="categoryFilters"></div>
+            <p class="books-stats" id="booksStats" hidden></p>
         </div>
 
-        <div class="books-shelf-root" id="booksGrid">
-            <p class="loading-message">Loading books&hellip;</p>
-        </div>
+        <div class="books-shelf-root" id="booksGrid"></div>
     </main>
 
     <footer class="footer">

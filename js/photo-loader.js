@@ -43,6 +43,13 @@ function setUpPhoto(img) {
     else img.addEventListener('error', useOriginal, { once: true });
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('.photo-item img').forEach(setUpPhoto);
-});
+if (typeof document !== 'undefined') {
+    document.addEventListener('DOMContentLoaded', () => {
+        document.querySelectorAll('.photo-item img').forEach(setUpPhoto);
+    });
+}
+
+// scripts/sync-static.js writes the same srcset into photos.html
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { photoSrcset, setUpPhoto, PHOTO_GRID_SIZES };
+}

@@ -23,6 +23,7 @@
         } catch (e) {}
     })();</script>
     <link rel="preload" href="fonts/besley-italic-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/besley-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="fonts/libre-franklin-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="css/style.css?v=20261205">
 </head>
@@ -63,7 +64,20 @@
             <li class="qa">
                 <h2 class="question"><a href="food.html" id="foodQuestion">Where should I eat in <span class="city-line"><span class="marked" id="foodQuestionCity">NYC</span>?</span></a></h2>
                 <p class="answer"><span id="foodCount">128 places in 12 cities</span>, and I&rsquo;ve eaten at every one. Each dot below is a restaurant, drawn where it sits in its city.</p>
-                <ul class="city-multiples answer answer-wide" id="cityMultiples"></ul>
+                <ul class="city-multiples answer answer-wide" id="cityMultiples">
+                    <li><a class="city-multiple" href="food.html?city=NYC"><div></div><b>NYC</b><span> 41</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Paris"><div></div><b>Paris</b><span> 12</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Tokyo"><div></div><b>Tokyo</b><span> 11</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Los%20Angeles"><div></div><b>Los Angeles</b><span> 10</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=London"><div></div><b>London</b><span> 9</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Mexico%20City"><div></div><b>Mexico City</b><span> 9</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Portland"><div></div><b>Portland</b><span> 8</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Miami"><div></div><b>Miami</b><span> 7</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=San%20Francisco"><div></div><b>San Francisco</b><span> 7</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=New%20Orleans"><div></div><b>New Orleans</b><span> 7</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Kyoto"><div></div><b>Kyoto</b><span> 4</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Toronto"><div></div><b>Toronto</b><span> 3</span></a></li>
+                </ul>
             </li>
             <li class="qa">
                 <h2 class="question"><a href="gear.html">What backpack should I get?</a></h2>

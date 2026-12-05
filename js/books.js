@@ -75,10 +75,14 @@ async function loadBooksData() {
 
         renderCategoryFilters();
         renderBooks();
+        document.getElementById('booksToolbar').hidden = false;
     } catch (error) {
         console.error('Error loading books:', error);
         document.getElementById('booksGrid').innerHTML =
-            '<p class="loading-message">Unable to load books.</p>';
+            '<p class="list-message">Unable to load books.</p>';
+    } finally {
+        // The shelf, or the reason there is none, takes the loading line's place
+        document.getElementById('booksLoading')?.remove();
     }
 }
 

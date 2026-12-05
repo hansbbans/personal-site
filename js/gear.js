@@ -22,7 +22,7 @@ async function loadGearData() {
     } catch (error) {
         console.error('Error loading gear:', error);
         document.getElementById('gearGrid').innerHTML =
-            '<p class="loading-message">Unable to load gear.</p>';
+            '<p class="list-message">Unable to load gear.</p>';
     }
 }
 
@@ -48,7 +48,7 @@ function renderGear() {
     const container = document.getElementById('gearGrid');
 
     if (gearData.length === 0) {
-        container.innerHTML = '<p class="loading-message">No gear yet.</p>';
+        container.innerHTML = '<p class="list-message">No gear yet.</p>';
         return;
     }
 

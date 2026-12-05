@@ -23,6 +23,7 @@
         } catch (e) {}
     })();</script>
     <link rel="preload" href="fonts/besley-italic-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/besley-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="fonts/libre-franklin-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="css/style.css?v=20261205">
     <link rel="stylesheet" href="css/food.css?v=20261205">
@@ -59,21 +60,44 @@
             <h1 class="question">Where should I eat in <span class="city-line"><span class="marked" id="cityHeading">NYC</span>?</span></h1>
             <p class="answer">At one of these <span id="cityCount">41</span> places I love. Or pick another city:</p>
             <div class="city-tabs answer answer-wide">
-                <button class="city-tab active home-base" data-city="0">NYC</button>
+                <button class="city-tab active home-base" data-city="0" aria-pressed="true">NYC <span class="city-count">41</span></button>
+                <button class="city-tab" data-city="1" aria-pressed="false">Paris <span class="city-count">12</span></button>
+                <button class="city-tab" data-city="2" aria-pressed="false">Tokyo <span class="city-count">11</span></button>
+                <button class="city-tab" data-city="3" aria-pressed="false">Los Angeles <span class="city-count">10</span></button>
+                <button class="city-tab" data-city="4" aria-pressed="false">London <span class="city-count">9</span></button>
+                <button class="city-tab" data-city="5" aria-pressed="false">Mexico City <span class="city-count">9</span></button>
+                <button class="city-tab" data-city="6" aria-pressed="false">Portland <span class="city-count">8</span></button>
+                <button class="city-tab" data-city="7" aria-pressed="false">Miami <span class="city-count">7</span></button>
+                <button class="city-tab" data-city="8" aria-pressed="false">San Francisco <span class="city-count">7</span></button>
+                <button class="city-tab" data-city="9" aria-pressed="false">New Orleans <span class="city-count">7</span></button>
+                <button class="city-tab" data-city="10" aria-pressed="false">Kyoto <span class="city-count">4</span></button>
+                <button class="city-tab" data-city="11" aria-pressed="false">Toronto <span class="city-count">3</span></button>
             </div>
+            <script>
+                // A link to food.html?city=Tokyo opens on Tokyo from the first paint;
+                // js/food.js takes over when the list arrives.
+                (() => {
+                    const wanted = new URLSearchParams(location.search).get('city')?.trim().toLowerCase();
+                    const tabs = [...document.querySelectorAll('.city-tab')];
+                    const tab = wanted && tabs.find((t) => t.firstChild.textContent.trim().toLowerCase() === wanted);
+                    if (!tab) return;
+                    tabs.forEach((t) => {
+                        t.classList.toggle('active', t === tab);
+                        t.setAttribute('aria-pressed', t === tab);
+                    });
+                    document.getElementById('cityHeading').textContent = tab.firstChild.textContent.trim();
+                    document.getElementById('cityCount').textContent = tab.querySelector('.city-count').textContent;
+                })();
+            </script>
         </header>
 
         <div class="food-layout">
             <section class="food-list" aria-label="Restaurants">
-                <div class="category-filters" id="mainCategoryFilters">
-                    <button class="category-pill main-category-pill active" data-category="all">All</button>
-                </div>
+                <p class="loading-message" id="foodLoading">Loading restaurants&hellip;</p>
+                <div class="category-filters" id="mainCategoryFilters" hidden></div>
                 <div class="category-filters subcategory-filters hidden" id="subcategoryFilters"></div>
-                <p class="food-stats" id="foodStats"></p>
-
-                <div class="food-grid" id="foodGrid">
-                    <p class="loading-message">Loading restaurants&hellip;</p>
-                </div>
+                <p class="food-stats" id="foodStats" hidden></p>
+                <div class="food-grid" id="foodGrid"></div>
             </section>
 
             <aside class="food-map" aria-label="Map">

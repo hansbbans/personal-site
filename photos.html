@@ -23,6 +23,7 @@
         } catch (e) {}
     })();</script>
     <link rel="preload" href="fonts/besley-italic-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/besley-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="fonts/libre-franklin-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="css/style.css?v=20261205">
 </head>
@@ -57,7 +58,17 @@
         <header class="page-head">
             <h1 class="question">Where was that taken?</h1>
             <p class="answer">It&rsquo;s written under each photo, with the year, wherever I know it. Pick a photo to see it larger.</p>
-            <div class="category-filters photo-years answer answer-wide" id="photoYears" role="group" aria-label="Show photos from one year"></div>
+            <div class="category-filters photo-years answer answer-wide" id="photoYears" role="group" aria-label="Show photos from one year">
+                <button type="button" class="category-pill active" data-year="all" aria-pressed="true">All <span class="count">34</span></button>
+                <button type="button" class="category-pill" data-year="2025" aria-pressed="false">2025 <span class="count">6</span></button>
+                <button type="button" class="category-pill" data-year="2024" aria-pressed="false">2024 <span class="count">1</span></button>
+                <button type="button" class="category-pill" data-year="2023" aria-pressed="false">2023 <span class="count">5</span></button>
+                <button type="button" class="category-pill" data-year="2020" aria-pressed="false">2020 <span class="count">2</span></button>
+                <button type="button" class="category-pill" data-year="2019" aria-pressed="false">2019 <span class="count">4</span></button>
+                <button type="button" class="category-pill" data-year="2018" aria-pressed="false">2018 <span class="count">6</span></button>
+                <button type="button" class="category-pill" data-year="2017" aria-pressed="false">2017 <span class="count">7</span></button>
+                <button type="button" class="category-pill" data-year="2016" aria-pressed="false">2016 <span class="count">3</span></button>
+            </div>
         </header>
 
         <div class="photos-grid">

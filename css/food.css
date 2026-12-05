@@ -202,8 +202,10 @@
 .map-toggle:hover { color: var(--red); }
 
 /* ---------- Maps ---------- */
+/* Square before the map is drawn, so what sits under it stays put */
 .dotmap-frame {
     position: relative;
+    aspect-ratio: 1;
     border: 1px solid var(--rule);
 }
 /* An unseen stroke makes each dot easier to point at or tap */

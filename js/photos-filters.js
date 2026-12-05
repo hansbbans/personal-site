@@ -37,7 +37,8 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     };
 
-    row.append(
+    // The page is written with these same buttons, so redrawing moves nothing
+    row.replaceChildren(
         makePill('all', 'All', items.length),
         ...years.map((year) => makePill(year, year, items.filter((entry) => entry.year === year).length))
     );
