@@ -184,7 +184,7 @@ jobs:
       
       - name: Upload Baseline Screenshots
         uses: actions/upload-artifact@v4
-        if: always() # TEMPORARY while the redesign baselines are regenerated; back to failure() before merge
+        if: failure()
         with:
           name: visual-baselines
           path: tests/visual/*-snapshots/
