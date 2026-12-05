@@ -7,6 +7,7 @@ class PhotoLightbox {
         this.lightboxPrev = document.getElementById('lightbox-prev');
         this.lightboxNext = document.getElementById('lightbox-next');
         this.lightboxCounter = document.getElementById('lightbox-counter');
+        this.lightboxCaption = document.getElementById('lightbox-caption');
         
         this.photoItems = [];
         this.currentIndex = 0;
@@ -224,6 +225,13 @@ class PhotoLightbox {
             this.lightboxImg.style.opacity = '1';
         };
         tempImg.src = bestSrc;
+
+        // Where and when, for the photos that have a known place
+        if (this.lightboxCaption) {
+            const place = currentPhoto.element.querySelector('.photo-location:not(.photo-location-unknown)')?.textContent.trim();
+            const year = currentPhoto.element.querySelector('.photo-year')?.textContent.trim();
+            this.lightboxCaption.textContent = [place, year].filter(Boolean).join(', ');
+        }
 
         // Update counter
         this.lightboxCounter.textContent = `${this.currentIndex + 1} / ${this.photoItems.length}`;

@@ -17,7 +17,7 @@ two inks on blueprint blue. Nothing else gets a color.
 | `--soft` | `#566096` | `#a2aadc` | Secondary text |
 | `--rule` | `#d3d8f4` | `#2a3484` | Hairlines |
 | `--wash` | `#eef0fb` | `#161e60` | Highlighted row, image placeholder |
-| `--red` | `#d6381e` | `#ff806a` | Favorites and "you are here" only |
+| `--red` | `#cc3216` | `#ff806a` | Favorites and "you are here" only |
 
 Red is rare on purpose. It marks a favorite restaurant, the current page in
 the navigation, the selected city or filter, and the thing under the pointer.

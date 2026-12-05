@@ -179,7 +179,9 @@ test.describe('Food page map', () => {
     categories: { Asian: { emoji: '🥢', subcategories: ['Japanese'] }, 'Bars & Drinks': { emoji: '🍸', subcategories: ['Cocktail Bars'] } },
     cities: [
       { name: 'NYC', restaurants: [place('Nyc One', 40.72, -74.0), place('Nyc Two', 40.73, -73.99)] },
-      { name: 'Kyoto', restaurants: [place('Kyoto One', 35.0, 135.76), place('Kyoto Two', 35.02, 135.78),
+      // A dozen places, which is what it takes for a city to get a filter row
+      { name: 'Kyoto', restaurants: [
+        ...Array.from({ length: 11 }, (_, i) => place(`Kyoto ${i + 1}`, 35.0 + i * 0.002, 135.76 + i * 0.002)),
         // No coordinates, so filtering to bars leaves the map nothing to plot
         { name: 'Kyoto Bar', mainCategory: 'Bars & Drinks', subcategory: 'Cocktail Bars', address: 'Bar St' }] }
     ]
@@ -210,11 +212,11 @@ test.describe('Food page map', () => {
     await stubMaps(page);
     await page.goto('/food.html');
     await page.waitForSelector('.food-card');
-    // Everything in the stubbed NYC is one kind, so there is nothing to filter
+    // The stubbed NYC is two places of one kind, so there is nothing to filter
     await expect(page.locator('#mainCategoryFilters')).toBeHidden();
     await page.locator('.city-tab', { hasText: 'Kyoto' }).click();
     await expect(page.locator('#mainCategoryFilters')).toBeVisible();
-    await expect(page.locator('.main-category-pill')).toHaveText([/All\s*3/, /Asian\s*2/, /Bars & Drinks\s*1/]);
+    await expect(page.locator('.main-category-pill')).toHaveText([/All\s*12/, /Asian\s*11/, /Bars & Drinks\s*1/]);
   });
 
   test('a filter with nothing to plot keeps the map on the selected city', async ({ page }) => {

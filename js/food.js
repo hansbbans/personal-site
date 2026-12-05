@@ -182,16 +182,22 @@ function rememberCityInUrl() {
 }
 
 // Render main category filters, with how many places each holds in this city
+// Below this many places a city gets no filter row
+const MIN_PLACES_TO_FILTER = 12;
+// Headings are only worth their space when they gather a few places each
+const MIN_AVERAGE_GROUP = 3;
+
 function renderMainCategoryFilters() {
     const container = document.getElementById('mainCategoryFilters');
     const places = citiesData[currentCity]?.restaurants || [];
     const countIn = (cat) => places.filter(r => r.mainCategory === cat).length;
 
-    // Only offer the kinds of place this city has; with one kind there is nothing to filter
+    // Only offer the kinds of place this city has. A short list, or a list
+    // of one kind, is quicker to read than to filter.
     const present = Object.keys(FOOD_CATEGORIES)
         .map((cat) => ({ cat, count: countIn(cat) }))
         .filter(({ count }) => count > 0);
-    container.hidden = present.length < 2;
+    container.hidden = present.length < 2 || places.length < MIN_PLACES_TO_FILTER;
 
     container.innerHTML = `
         <button class="category-pill main-category-pill" data-category="all">
@@ -310,6 +316,8 @@ function showCity(index) {
     // The question at the top of the page names the city
     const heading = document.getElementById('cityHeading');
     if (heading && city) heading.textContent = city.name;
+    const count = document.getElementById('cityCount');
+    if (count && city) count.textContent = city.restaurants.length;
 
     renderMainCategoryFilters();
     renderSubcategoryFilters();
@@ -329,9 +337,15 @@ function renderDotMap() {
     if (!container || !city) return;
 
     const places = city.restaurants || [];
-    cityDots = DotMap.render(container, places, {
+    // Drawn at the size it is shown, so the scale bar's lettering stays legible
+    const size = Math.max(240, Math.round(container.clientWidth) || 480);
+    const drawn = DotMap.render(container, places, {
+        width: size,
+        height: size,
+        pad: Math.round(size * 0.075),
         label: `Dot map of ${places.length} places in ${city.name}`
-    }).dots;
+    });
+    cityDots = drawn.dots;
 
     cityDots.forEach((dot, place) => {
         const index = places.indexOf(place);
@@ -346,9 +360,12 @@ function renderDotMap() {
     });
 
     if (note) {
-        const favorites = places.filter(r => r.isHansFavorite).length;
-        note.textContent = `Every dot is a place on the list, drawn where it sits in ${city.name}.`
-            + (favorites ? ' Red dots are favorites.' : '');
+        const sentences = [`Every dot is a place on the list, drawn where it sits in ${city.name}.`];
+        if (places.some(r => r.isHansFavorite)) sentences.push('Red dots are favorites.');
+        drawn.away.forEach(({ place, km }) => {
+            sentences.push(`${place.name} is about ${Math.round(km / 10) * 10} km away, so it is off this map.`);
+        });
+        note.textContent = sentences.join(' ');
     }
 }
 
@@ -398,6 +415,14 @@ function groupRestaurants(restaurants) {
         : (r) => cuisineLabel(r);
     const order = currentMainCategory === 'all' ? Object.keys(FOOD_CATEGORIES) : [];
 
+    // A handful of places under almost as many headings reads worse than one
+    // plain list with the cuisine beside each name
+    const kinds = new Set(restaurants.map(keyOf)).size;
+    if (currentMainCategory === 'all' && restaurants.length / kinds < MIN_AVERAGE_GROUP) {
+        const rank = (r) => { const i = order.indexOf(keyOf(r)); return i === -1 ? 99 : i; };
+        return [{ title: null, items: [...restaurants].sort((a, b) => rank(a) - rank(b)) }];
+    }
+
     const groups = new Map();
     restaurants.forEach((r) => {
         const key = keyOf(r);
@@ -423,6 +448,12 @@ function groupRestaurants(restaurants) {
     return list;
 }
 
+// The cuisine is only worth showing when the heading or the filter doesn't already say it
+function cuisineBeside(r, groupTitle) {
+    const cuisine = cuisineLabel(r) || '';
+    return cuisine === groupTitle || cuisine === currentMainCategory ? '' : cuisine;
+}
+
 function renderRow(r, index, groupTitle) {
     const mapsLink = mapsLinkFor(r);
     const name = escapeHtml(r.name);
@@ -441,8 +472,6 @@ function renderRow(r, index, groupTitle) {
     const dishes = r.dishes
         ? `<p class="food-card-dishes">${r.dishes.split(',').map(d => escapeHtml(d.trim())).join(', ')}</p>`
         : '';
-    // The cuisine is only worth a column when the heading or the filter doesn't already say it
-    const cuisine = cuisineLabel(r) || '';
     const details = [
         r.address ? `<span class="food-card-address">${escapeHtml(shortAddress(r.address))}</span>` : '',
         ...highlights
@@ -461,7 +490,7 @@ function renderRow(r, index, groupTitle) {
                 ${dishes}
                 ${details ? `<p class="food-card-meta">${details}</p>` : ''}
             </div>
-            <p class="food-card-category">${cuisine === groupTitle || cuisine === currentMainCategory ? '' : escapeHtml(cuisine)}</p>
+            <p class="food-card-category">${escapeHtml(cuisineBeside(r, groupTitle))}</p>
             <p class="food-card-rating">${r.googleRating ? r.googleRating.toFixed(1) : ''}</p>
         </li>`;
 }
@@ -476,16 +505,15 @@ function renderCards() {
     const total = all.length;
     const hasRatings = restaurants.some(r => r.googleRating);
 
-    // Update stats
-    let statsText = '';
-    if (currentMainCategory === 'all') {
-        statsText = `${total} places in ${cityData?.name}.`;
-    } else if (currentSubcategory === 'all') {
-        statsText = `${restaurants.length} of ${total} places in ${cityData?.name}: ${currentMainCategory}.`;
-    } else {
-        statsText = `${restaurants.length} of ${total} places in ${cityData?.name}: ${currentMainCategory}, ${currentSubcategory}.`;
+    // One line under the filters: what the filter kept, and what the number means
+    const sentences = [];
+    if (currentMainCategory !== 'all') {
+        const kind = currentSubcategory === 'all' ? currentMainCategory : `${currentMainCategory}, ${currentSubcategory}`;
+        sentences.push(`${restaurants.length} of ${total} places: ${kind}.`);
     }
-    stats.textContent = statsText + (hasRatings ? ' The number on the right is the Google rating.' : '');
+    if (hasRatings) sentences.push('The number on the right is the Google rating.');
+    stats.textContent = sentences.join(' ');
+    stats.hidden = sentences.length === 0;
 
     // Fade the dots the filter leaves out
     const shown = new Set(restaurants);
@@ -496,7 +524,12 @@ function renderCards() {
         return;
     }
 
-    grid.innerHTML = groupRestaurants(restaurants).map(({ title, items }) => `
+    const groups = groupRestaurants(restaurants);
+    // Columns nothing would fill give their width back to the names
+    grid.classList.toggle('no-rating', !hasRatings);
+    grid.classList.toggle('no-cuisine', !groups.some(({ title, items }) => items.some((r) => cuisineBeside(r, title))));
+
+    grid.innerHTML = groups.map(({ title, items }) => `
         <section class="food-group">
             ${title ? `<h2 class="food-group-title">${escapeHtml(title)} <span class="count">${items.length}</span></h2>` : ''}
             <ul class="food-rows">
@@ -527,28 +560,64 @@ const CITY_CENTERS = {
 };
 const DEFAULT_CITY_CENTER = CITY_CENTERS.NYC;
 
-// The street map drawn in the site's two inks
-const MAP_INK = { blue: '#2336d8', red: '#d6381e' };
-const MAP_STYLES = [
-    { elementType: 'geometry', stylers: [{ color: '#f3f4fb' }] },
-    { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
-    { elementType: 'labels.text.fill', stylers: [{ color: '#566096' }] },
-    { elementType: 'labels.text.stroke', stylers: [{ color: '#fcfcfa' }] },
-    { featureType: 'poi', stylers: [{ visibility: 'off' }] },
-    { featureType: 'transit', stylers: [{ visibility: 'off' }] },
-    { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
-    { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#d3d8f4' }] },
-    { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#dfe3f8' }] },
-    { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#c5cdf6' }] },
-    { featureType: 'landscape.natural', elementType: 'geometry', stylers: [{ color: '#eceefa' }] },
-    { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#b6bfee' }] }
-];
+// The street map drawn in the site's two inks, on paper or on blueprint
+const MAP_THEMES = {
+    light: {
+        blue: '#2336d8',
+        red: '#cc3216',
+        paper: '#fcfcfa',
+        styles: [
+            { elementType: 'geometry', stylers: [{ color: '#f3f4fb' }] },
+            { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
+            { elementType: 'labels.text.fill', stylers: [{ color: '#566096' }] },
+            { elementType: 'labels.text.stroke', stylers: [{ color: '#fcfcfa' }] },
+            { featureType: 'poi', stylers: [{ visibility: 'off' }] },
+            { featureType: 'transit', stylers: [{ visibility: 'off' }] },
+            { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
+            { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#d3d8f4' }] },
+            { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#dfe3f8' }] },
+            { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#c5cdf6' }] },
+            { featureType: 'landscape.natural', elementType: 'geometry', stylers: [{ color: '#eceefa' }] },
+            { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#b6bfee' }] }
+        ]
+    },
+    dark: {
+        blue: '#aab7ff',
+        red: '#ff806a',
+        paper: '#0d1344',
+        styles: [
+            { elementType: 'geometry', stylers: [{ color: '#121a58' }] },
+            { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
+            { elementType: 'labels.text.fill', stylers: [{ color: '#a2aadc' }] },
+            { elementType: 'labels.text.stroke', stylers: [{ color: '#0d1344' }] },
+            { featureType: 'poi', stylers: [{ visibility: 'off' }] },
+            { featureType: 'transit', stylers: [{ visibility: 'off' }] },
+            { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#1e2876' }] },
+            { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#2a3484' }] },
+            { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#2a3690' }] },
+            { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#080d33' }] },
+            { featureType: 'landscape.natural', elementType: 'geometry', stylers: [{ color: '#141d5e' }] },
+            { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#3a46a0' }] }
+        ]
+    }
+};
+
+function mapTheme() {
+    return MAP_THEMES[document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'];
+}
+
+// Redraw the street map when the reader switches between light and dark
+new MutationObserver(() => {
+    if (!map) return;
+    map.setOptions({ styles: mapTheme().styles });
+    if (mapVisible) updateMap(getFilteredRestaurants());
+}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
 // Map marker: a dot, like the ones on the dot map
 function createMapDot(color) {
     const svg = `
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20">
-            <circle cx="10" cy="10" r="7" fill="${color}" stroke="#fcfcfa" stroke-width="2"/>
+            <circle cx="10" cy="10" r="7" fill="${color}" stroke="${mapTheme().paper}" stroke-width="2"/>
         </svg>
     `;
     return {
@@ -583,7 +652,7 @@ function initMap() {
         map = new google.maps.Map(mapElement, {
             zoom: 12,
             center: center,
-            styles: MAP_STYLES,
+            styles: mapTheme().styles,
             mapTypeControl: false,
             streetViewControl: false,
             fullscreenControl: false
@@ -618,7 +687,7 @@ function updateMap(restaurants) {
             position,
             map,
             title: r.name,
-            icon: createMapDot(r.isHansFavorite ? MAP_INK.red : MAP_INK.blue)
+            icon: createMapDot(r.isHansFavorite ? mapTheme().red : mapTheme().blue)
         });
 
         const cuisine = cuisineLabel(r);
@@ -654,7 +723,7 @@ function updateMap(restaurants) {
 }
 
 // ============================================
-// CSV DOWNLOAD & GOOGLE MAPS EXPORT
+// CSV DOWNLOAD
 // ============================================
 
 // Download restaurants as CSV
@@ -694,38 +763,11 @@ function downloadCSV() {
     link.click();
 }
 
-// Save all restaurants to Google Maps
-function saveToGoogleMaps() {
-    const allRestaurants = citiesData.flatMap(city =>
-        city.restaurants.filter(r => r.lat && r.lng).map(r => ({ ...r, city: city.name }))
-    );
-
-    if (allRestaurants.length === 0) {
-        alert('No restaurants with location data available');
-        return;
-    }
-
-    const baseUrl = 'https://www.google.com/maps/search/?api=1&query=';
-    const first = allRestaurants[0];
-    const url = `${baseUrl}${encodeURIComponent(first.name + ' ' + first.city)}`;
-    const count = allRestaurants.length;
-    const message = `Opening Google Maps with "${first.name}" (${count} total restaurants).\n\nTo save all locations:\n1. Click the location on the map\n2. Tap "Save" and create a new list\n3. Search for and add each restaurant from this guide`;
-
-    if (confirm(message)) {
-        window.open(url, '_blank');
-    }
-}
-
 // Initialize action buttons
 document.addEventListener('DOMContentLoaded', () => {
     const downloadBtn = document.getElementById('downloadCSV');
-    const saveMapsBtn = document.getElementById('saveToMaps');
 
     if (downloadBtn) {
         downloadBtn.addEventListener('click', downloadCSV);
-    }
-
-    if (saveMapsBtn) {
-        saveMapsBtn.addEventListener('click', saveToGoogleMaps);
     }
 });

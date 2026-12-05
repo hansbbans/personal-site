@@ -134,8 +134,11 @@ class PhotoLoader {
         const container = img.closest('.photo-item');
         if (!container) return 'medium';
 
+        // Size for the pixels actually drawn: a 360px photo on a 2x screen
+        // needs a 720px file. Capped at 2x, past which nobody can tell.
         const rect = container.getBoundingClientRect();
-        const width = rect.width || container.offsetWidth;
+        const density = Math.min(window.devicePixelRatio || 1, 2);
+        const width = (rect.width || container.offsetWidth) * density;
 
         // Responsive size selection
         if (width <= 400) return 'small';

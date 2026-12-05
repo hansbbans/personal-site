@@ -53,12 +53,17 @@ function renderGear() {
     }
 
     const grouped = groupByCategory(gearData);
+    // The category with the most daily drivers and favorites leads, since
+    // that is where the answer to "what should I get?" is
+    const marked = (category) => (grouped.get(category) || []).filter((item) => item.badge).length;
     const sortedCategories = Array.from(grouped.keys()).sort((a, b) => {
         const aIsDefault = a.toLowerCase() === 'gear';
         const bIsDefault = b.toLowerCase() === 'gear';
         if (aIsDefault && !bIsDefault) return -1;
         if (!aIsDefault && bIsDefault) return 1;
-        return a.localeCompare(b);
+        return marked(b) - marked(a)
+            || grouped.get(b).length - grouped.get(a).length
+            || a.localeCompare(b);
     });
 
     container.innerHTML = '<div class="gear-hierarchy">' +
@@ -68,7 +73,9 @@ function renderGear() {
                 '<h2 class="gear-category-title">' + escapeHtml(formatCategoryLabel(category)) +
                     ' <span class="gear-category-count">' + items.length + (items.length === 1 ? ' thing' : ' things') + '</span></h2>' +
                 '<ul class="gear-category-list">' +
-                    items.map((item) => {
+                    items.map((item, index) => {
+                        // Neighbours with one shared note get it once, under the last of them
+                        const sharesNote = !!item.description && items[index + 1]?.description === item.description;
                         const link = getSafeExternalUrl(item.amazonLink);
                         const itemName = escapeHtml(item.name);
                         const itemLabel = link
@@ -77,10 +84,11 @@ function renderGear() {
                         const badge = item.badge
                             ? '<span class="gear-item-badge">' + escapeHtml(item.badge) + '</span>'
                             : '';
-                        const description = item.description
+                        const description = item.description && !sharesNote
                             ? '<span class="gear-item-description">' + escapeHtml(item.description) + '</span>'
                             : '';
-                        return '<li class="gear-category-item"><span class="gear-item-name">' + itemLabel + '</span>' +
+                        return '<li class="gear-category-item' + (sharesNote ? ' shares-note' : '') + '">' +
+                            '<span class="gear-item-name">' + itemLabel + '</span>' +
                             badge + description + '</li>';
                     }).join('') +
                 '</ul>' +

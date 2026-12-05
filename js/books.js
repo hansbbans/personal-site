@@ -33,7 +33,10 @@ let currentCategory = 'all';
 let booksData = [];
 let activeBookIndex = null;
 
-const BOOKS_PER_SHELF = 10;
+// A shelf holds as many books as the grid shows in a row (see books.css),
+// so the detail panel opens right under the row that was picked
+const NARROW_SHELF = window.matchMedia('(max-width: 900px)');
+const booksPerShelf = () => (NARROW_SHELF.matches ? 5 : 10);
 
 function hashStr(str) {
     let hash = 0;
@@ -50,6 +53,11 @@ function getSpineColor(book) {
 // Initialize
 document.addEventListener('DOMContentLoaded', () => {
     loadBooksData();
+});
+
+// Crossing the breakpoint changes how many books fit on a shelf
+NARROW_SHELF.addEventListener('change', () => {
+    if (booksData.length) renderBooks();
 });
 
 // Load data from Google Sheets
@@ -141,11 +149,9 @@ function renderBooks() {
     const books = getFilteredBooks();
     const stats = document.getElementById('booksStats');
 
-    if (currentCategory === 'all') {
-        stats.textContent = `${booksData.length} books.`;
-    } else {
-        stats.textContent = `${books.length} of ${booksData.length} books.`;
-    }
+    // The filter row already counts everything; only say what a filter kept
+    stats.textContent = currentCategory === 'all' ? '' : `${books.length} of ${booksData.length} books.`;
+    stats.hidden = currentCategory === 'all';
 
     if (books.length === 0) {
         grid.innerHTML = `
@@ -157,9 +163,10 @@ function renderBooks() {
     activeBookIndex = null;
 
     // Split into shelf rows
+    const perShelf = booksPerShelf();
     const shelves = [];
-    for (let i = 0; i < books.length; i += BOOKS_PER_SHELF) {
-        shelves.push(books.slice(i, i + BOOKS_PER_SHELF));
+    for (let i = 0; i < books.length; i += perShelf) {
+        shelves.push(books.slice(i, i + perShelf));
     }
 
     grid.innerHTML = `
@@ -168,7 +175,7 @@ function renderBooks() {
                 <div class="shelf-section" data-shelf="${shelfIdx}">
                     <div class="shelf-row">
                         ${shelf.map((book, bookIdx) => {
-                            const globalIdx = shelfIdx * BOOKS_PER_SHELF + bookIdx;
+                            const globalIdx = shelfIdx * perShelf + bookIdx;
                             const color = getSpineColor(book);
                             return `
                                 <div class="book-cover-item"
@@ -179,17 +186,16 @@ function renderBooks() {
                                      aria-label="${escapeAttr(book.title)} by ${escapeAttr(book.author)}"
                                      data-book-index="${globalIdx}"
                                      data-shelf="${shelfIdx}"
-                                     style="background-color:${color};"
                                      title="${escapeAttr(book.title)} — ${escapeAttr(book.author)}">
                                     ${book.coverUrl ? `
                                     <div class="book-cover-face">
                                         <img src="${book.coverUrl}" alt="${escapeAttr(book.title)}" loading="lazy">
                                     </div>
-                                    <div class="book-cover-fallback" style="display:none;">
+                                    <div class="book-cover-fallback" style="display:none; background-color:${color};">
                                         <span class="book-cover-fallback-title">${escapeHtml(book.title)}</span>
                                         <span class="book-cover-fallback-author">${escapeHtml(book.author)}</span>
                                     </div>` : `
-                                    <div class="book-cover-fallback">
+                                    <div class="book-cover-fallback" style="background-color:${color};">
                                         <span class="book-cover-fallback-title">${escapeHtml(book.title)}</span>
                                         <span class="book-cover-fallback-author">${escapeHtml(book.author)}</span>
                                     </div>`}

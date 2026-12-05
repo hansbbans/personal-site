@@ -6,8 +6,37 @@ const DotMap = (() => {
     // Round lengths a scale bar may show, in km
     const SCALE_STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200];
 
+    // A place filed under a city but far outside it would shrink the whole
+    // city to a speck. Anything this far from the middle of the pack is left
+    // off the map and handed back to the caller instead.
+    const AWAY_KM = 75;
+
     function located(places) {
         return places.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+    }
+
+    function median(values) {
+        const sorted = [...values].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    }
+
+    // Splits places into the ones in the city and the ones too far away to draw
+    function sift(places) {
+        const points = located(places);
+        if (points.length < 3) return { near: points, away: [] };
+
+        const lat = median(points.map((p) => p.lat));
+        const lng = median(points.map((p) => p.lng));
+        const squeeze = Math.cos(lat * Math.PI / 180);
+        const near = [];
+        const away = [];
+        points.forEach((place) => {
+            const km = Math.hypot((place.lat - lat) * KM_PER_DEGREE, (place.lng - lng) * squeeze * KM_PER_DEGREE);
+            if (km > AWAY_KM) away.push({ place, km });
+            else near.push(place);
+        });
+        return { near, away };
     }
 
     // North-up projection that keeps distances true at the middle latitude.
@@ -71,7 +100,8 @@ const DotMap = (() => {
     }
 
     // Draws `places` into `container`. Returns the dots keyed by place, so
-    // callers can highlight a dot from a list row and the other way round.
+    // callers can highlight a dot from a list row and the other way round,
+    // plus any places that were too far away to draw.
     function render(container, places, options = {}) {
         const {
             width = 480,
@@ -88,7 +118,8 @@ const DotMap = (() => {
             role: 'img',
             'aria-label': label
         });
-        const { points, kmPerPixel } = project(places, width, height, pad);
+        const { near, away } = sift(places);
+        const { points, kmPerPixel } = project(near, width, height, pad);
 
         // Favorites last, so they sit on top of their neighbours
         const ordered = [...points].sort((a, b) => Number(!!a.place.isHansFavorite) - Number(!!b.place.isHansFavorite));
@@ -111,10 +142,10 @@ const DotMap = (() => {
         }
 
         container.replaceChildren(svg);
-        return { svg, dots };
+        return { svg, dots, away };
     }
 
-    return { render, project };
+    return { render, project, sift };
 })();
 
 if (typeof module !== 'undefined' && module.exports) {

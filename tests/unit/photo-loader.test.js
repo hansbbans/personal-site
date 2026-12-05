@@ -130,6 +130,24 @@ describe('PhotoLoader', () => {
     expect(photoLoader.getOptimalSize(img)).toBe('large');
   });
 
+  test('should pick a larger file on a high-density screen', () => {
+    const img = document.querySelector('img');
+    photoLoader = new PhotoLoader();
+    Object.defineProperty(img.closest('.photo-item'), 'offsetWidth', { value: 360, configurable: true });
+    const original = window.devicePixelRatio;
+
+    try {
+      Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
+      expect(photoLoader.getOptimalSize(img)).toBe('medium');
+      // Capped at 2x: a 3x phone gets the same file as a 2x one
+      Object.defineProperty(window, 'devicePixelRatio', { value: 3, configurable: true });
+      expect(photoLoader.getOptimalSize(img)).toBe('medium');
+    } finally {
+      Object.defineProperty(window, 'devicePixelRatio', { value: original, configurable: true });
+    }
+    expect(photoLoader.getOptimalSize(img)).toBe('small');
+  });
+
   test('should set placeholder correctly', () => {
     const img = document.querySelector('img');
     const originalSrc = img.src;
