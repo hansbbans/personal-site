@@ -92,7 +92,7 @@ test.describe('Food page keyboard', () => {
     await page.route(/maps\.googleapis\.com/, (route) => route.abort());
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/food.html');
-    await page.waitForSelector('.card-interactive');
+    await page.waitForSelector('.food-card');
     await page.addStyleTag({ content: 'html { scroll-behavior: auto !important; }' });
     await page.keyboard.press('End');
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
@@ -199,7 +199,7 @@ test.describe('Food page map', () => {
       await route.continue();
     });
     await page.goto('/food.html');
-    await page.waitForSelector('.card-interactive');
+    await page.waitForSelector('.food-card');
     expect(errors).toEqual([]);
     expect(await page.evaluate(() => window.__mapCreated === true)).toBe(true);
   });
@@ -207,7 +207,7 @@ test.describe('Food page map', () => {
   test('empty filter result keeps the map on the selected city', async ({ page }) => {
     await stubMaps(page);
     await page.goto('/food.html');
-    await page.waitForSelector('.card-interactive');
+    await page.waitForSelector('.food-card');
     await page.click('#mapToggle');
     await page.locator('.city-tab', { hasText: 'Kyoto' }).click();
     await page.click('.main-category-pill[data-category="Bars & Drinks"]');
@@ -377,9 +377,14 @@ test.describe('Dark mode contrast', () => {
     ] }) }));
   });
 
-  test('primary button on the home page', async ({ page }) => {
+  test('questions, the marked city and the answers on the home page', async ({ page }) => {
     await page.goto('/index.html');
-    expect(await contrastOf(page.locator('.cta-primary'))).toBeGreaterThanOrEqual(3);
+    await page.waitForSelector('.city-multiple');
+    // Large display type needs 3:1, running text 4.5:1
+    expect(await contrastOf(page.locator('.qa .question a').first())).toBeGreaterThanOrEqual(3);
+    expect(await contrastOf(page.locator('#foodQuestionCity'))).toBeGreaterThanOrEqual(3);
+    expect(await contrastOf(page.locator('.qa .answer').first())).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastOf(page.locator('.city-multiple span').first())).toBeGreaterThanOrEqual(4.5);
   });
 
   test('active category pill, its count and the Amazon button on the books page', async ({ page }) => {

@@ -149,6 +149,20 @@ button { cursor: pointer; }
     outline-offset: 3px;
 }
 
+/* Keyboard users can jump past the navigation */
+.skip-link {
+    position: absolute;
+    left: var(--gutter);
+    top: -4rem;
+    z-index: 200;
+    padding: 0.5rem 0.9rem;
+    background: var(--blue);
+    color: var(--paper);
+    font-weight: 600;
+    text-decoration: none;
+}
+.skip-link:focus { top: 0.5rem; }
+
 ::selection { background: var(--blue); color: var(--paper); }
 
 .wrap {
@@ -432,6 +446,27 @@ button { cursor: pointer; }
 
 .qa .answer { font-size: 1.0625rem; line-height: 1.55; }
 .qa .answer-wide { max-width: none; }
+
+/* The same questions as a plain list, for the page-not-found page */
+.questions-small {
+    margin-left: var(--indent);
+    padding-bottom: 2rem;
+}
+.questions-small li { border-top: 1px solid var(--rule); }
+.questions-small li:first-child { border-top: 2px solid var(--blue); }
+.questions-small a {
+    display: block;
+    padding-block: 0.65rem 0.75rem;
+    font-family: var(--display);
+    font-style: italic;
+    font-weight: 500;
+    font-size: clamp(1.375rem, 3vw, 1.875rem);
+    line-height: 1.15;
+    letter-spacing: -0.012em;
+    color: var(--blue);
+    text-decoration: none;
+}
+.questions-small a:hover { color: var(--red); }
 
 /* One small dot map per city, drawn from the food guide's coordinates */
 .city-multiples {

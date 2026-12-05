@@ -13,9 +13,12 @@ test.describe('Photo Gallery', () => {
     const photoItems = await page.locator('.photo-item').count();
     expect(photoItems).toBeGreaterThan(30); // Should have 35+ photos
 
-    // Check first photo has location and year
-    const firstPhoto = page.locator('.photo-item').first();
+    // Photos with a known place show it; unknown places stay out of the caption
+    const firstPhoto = page.locator('.photo-item', {
+      has: page.locator('.photo-location:not(.photo-location-unknown)')
+    }).first();
     await expect(firstPhoto.locator('.photo-location')).toBeVisible();
+    await expect(page.locator('.photo-location-unknown').first()).toBeHidden();
     await expect(firstPhoto.locator('.photo-year')).toBeVisible();
     
     // Check year format (should be 4 digits)
