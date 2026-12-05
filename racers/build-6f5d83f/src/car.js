@@ -299,7 +299,9 @@ const BODIES = {
       { z: 0.8, w: 0.6, y0: 1.0, y1: 1.02, n: 6 },
     ],
     res: { body: [48, 72], cabin: [48, 72] },
-    shield: { z: [0.45, 0.8], phi: 1.15 },
+    // upright and boxy: paint the eyes on flat from the front, or the square
+    // corners squash the middle and smear the eyes out sideways
+    shield: { z: [0.45, 0.8], phi: 1.15, front: true },
     sides: { z: [-1.75, 0.4], phi: [1.5, 2.3] },
     rear: null,
     roof: { on: 'cabin', z: [-1.15, -0.15], phi: 0.3 },
@@ -429,6 +431,17 @@ const BODIES = {
   },
 };
 
+// Map a patch's picture straight on from the front: across = x, up = y.
+function frontUVs(g) {
+  g.computeBoundingBox();
+  const { min, max } = g.boundingBox;
+  const pos = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, (pos.getX(i) - min.x) / (max.x - min.x), (pos.getY(i) - min.y) / (max.y - min.y));
+  }
+  uv.needsUpdate = true;
+}
+
 // The geometry for one body, built the first time a car needs it.
 const KITS = {};
 function kit(name) {
@@ -442,6 +455,7 @@ function kit(name) {
   // windshield, seen from the front: flip both ways so the picture is upright
   const sh = T.shield;
   K.windshield = cabin.patch(cu(sh.z[0]), cu(sh.z[1]), PI - sh.phi, PI + sh.phi, (uf, pf) => [1 - pf, 1 - uf], { nu: 16, np: sh.np ?? 28, offset: 0.014 });
+  if (sh.front) frontUVs(K.windshield);
   K.glass = [];
   if (T.sides) {
     const { z, phi, np } = T.sides;
