@@ -179,7 +179,9 @@ test.describe('Food page map', () => {
     categories: { Asian: { emoji: '🥢', subcategories: ['Japanese'] }, 'Bars & Drinks': { emoji: '🍸', subcategories: ['Cocktail Bars'] } },
     cities: [
       { name: 'NYC', restaurants: [place('Nyc One', 40.72, -74.0), place('Nyc Two', 40.73, -73.99)] },
-      { name: 'Kyoto', restaurants: [place('Kyoto One', 35.0, 135.76), place('Kyoto Two', 35.02, 135.78)] }
+      { name: 'Kyoto', restaurants: [place('Kyoto One', 35.0, 135.76), place('Kyoto Two', 35.02, 135.78),
+        // No coordinates, so filtering to bars leaves the map nothing to plot
+        { name: 'Kyoto Bar', mainCategory: 'Bars & Drinks', subcategory: 'Cocktail Bars', address: 'Bar St' }] }
     ]
   };
 
@@ -204,13 +206,25 @@ test.describe('Food page map', () => {
     expect(await page.evaluate(() => window.__mapCreated === true)).toBe(true);
   });
 
-  test('empty filter result keeps the map on the selected city', async ({ page }) => {
+  test('filters only offer the kinds of place a city has', async ({ page }) => {
+    await stubMaps(page);
+    await page.goto('/food.html');
+    await page.waitForSelector('.food-card');
+    // Everything in the stubbed NYC is one kind, so there is nothing to filter
+    await expect(page.locator('#mainCategoryFilters')).toBeHidden();
+    await page.locator('.city-tab', { hasText: 'Kyoto' }).click();
+    await expect(page.locator('#mainCategoryFilters')).toBeVisible();
+    await expect(page.locator('.main-category-pill')).toHaveText([/All\s*3/, /Asian\s*2/, /Bars & Drinks\s*1/]);
+  });
+
+  test('a filter with nothing to plot keeps the map on the selected city', async ({ page }) => {
     await stubMaps(page);
     await page.goto('/food.html');
     await page.waitForSelector('.food-card');
     await page.click('#mapToggle');
     await page.locator('.city-tab', { hasText: 'Kyoto' }).click();
     await page.click('.main-category-pill[data-category="Bars & Drinks"]');
+    await expect(page.locator('.food-card')).toHaveCount(1);
     const last = await page.evaluate(() => window.__mapCenters[window.__mapCenters.length - 1]);
     // Kyoto is ~35.0N 135.7E, not the NYC fallback
     expect(last.lat).toBeGreaterThan(34);

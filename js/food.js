@@ -187,17 +187,20 @@ function renderMainCategoryFilters() {
     const places = citiesData[currentCity]?.restaurants || [];
     const countIn = (cat) => places.filter(r => r.mainCategory === cat).length;
 
+    // Only offer the kinds of place this city has; with one kind there is nothing to filter
+    const present = Object.keys(FOOD_CATEGORIES)
+        .map((cat) => ({ cat, count: countIn(cat) }))
+        .filter(({ count }) => count > 0);
+    container.hidden = present.length < 2;
+
     container.innerHTML = `
         <button class="category-pill main-category-pill" data-category="all">
             All <span class="count">${places.length}</span>
         </button>
-        ${Object.keys(FOOD_CATEGORIES).map((cat) => {
-            const count = countIn(cat);
-            return `
-            <button class="category-pill main-category-pill ${count === 0 ? 'is-empty' : ''}" data-category="${escapeHtml(cat)}">
+        ${present.map(({ cat, count }) => `
+            <button class="category-pill main-category-pill" data-category="${escapeHtml(cat)}">
                 ${escapeHtml(cat)} <span class="count">${count}</span>
-            </button>`;
-        }).join('')}
+            </button>`).join('')}
     `;
 
     const pills = container.querySelectorAll('.main-category-pill');
@@ -408,10 +411,19 @@ function groupRestaurants(restaurants) {
         if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
         return groups.get(b).length - groups.get(a).length || a.localeCompare(b);
     });
-    return titles.map((title) => ({ title, items: groups.get(title) }));
+    const list = titles.map((title) => ({ title, items: groups.get(title) }));
+
+    // Inside one category, places with no finer label than the category go
+    // last under "Other"; if that is all of them, the heading says nothing new
+    const rest = list.find((group) => group.title === currentMainCategory);
+    if (rest) {
+        rest.title = list.length > 1 ? 'Other' : null;
+        list.push(list.splice(list.indexOf(rest), 1)[0]);
+    }
+    return list;
 }
 
-function renderRow(r, index) {
+function renderRow(r, index, groupTitle) {
     const mapsLink = mapsLinkFor(r);
     const name = escapeHtml(r.name);
 
@@ -429,6 +441,8 @@ function renderRow(r, index) {
     const dishes = r.dishes
         ? `<p class="food-card-dishes">${r.dishes.split(',').map(d => escapeHtml(d.trim())).join(', ')}</p>`
         : '';
+    // The cuisine is only worth a column when the heading or the filter doesn't already say it
+    const cuisine = cuisineLabel(r) || '';
     const details = [
         r.address ? `<span class="food-card-address">${escapeHtml(shortAddress(r.address))}</span>` : '',
         ...highlights
@@ -447,7 +461,7 @@ function renderRow(r, index) {
                 ${dishes}
                 ${details ? `<p class="food-card-meta">${details}</p>` : ''}
             </div>
-            <p class="food-card-category">${escapeHtml(cuisineLabel(r) || '')}</p>
+            <p class="food-card-category">${cuisine === groupTitle || cuisine === currentMainCategory ? '' : escapeHtml(cuisine)}</p>
             <p class="food-card-rating">${r.googleRating ? r.googleRating.toFixed(1) : ''}</p>
         </li>`;
 }
@@ -486,7 +500,7 @@ function renderCards() {
         <section class="food-group">
             ${title ? `<h2 class="food-group-title">${escapeHtml(title)} <span class="count">${items.length}</span></h2>` : ''}
             <ul class="food-rows">
-                ${items.map((r) => renderRow(r, all.indexOf(r))).join('')}
+                ${items.map((r) => renderRow(r, all.indexOf(r), title)).join('')}
             </ul>
         </section>
     `).join('');
