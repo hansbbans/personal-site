@@ -452,20 +452,16 @@ test.describe('Books detail panel scrolling', () => {
 test.describe('Photo placeholders', () => {
   test('placeholders match the theme and the photo shape', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
-    // Hold optimized images so the placeholders stay up
+    // Hold the photos back so the empty tiles stay up
     await page.route(/images\/optimized\//, async (route) => {
       await new Promise((r) => setTimeout(r, 5000));
       await route.abort().catch(() => {});
     });
     await page.goto('/photos.html', { waitUntil: 'domcontentloaded' });
-    const info = await page.locator('.photo-item img').first().evaluate(async (img) => {
-      await img.decode().catch(() => {});
-      const c = document.createElement('canvas');
-      c.width = img.naturalWidth; c.height = img.naturalHeight;
-      const ctx = c.getContext('2d');
-      ctx.drawImage(img, 0, 0);
-      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
-      return { r, g, b, ratio: img.naturalWidth / img.naturalHeight, attrRatio: img.width / img.height,
+    const info = await page.locator('.photo-item img').first().evaluate((img) => {
+      const box = img.getBoundingClientRect();
+      const [r, g, b] = getComputedStyle(img).backgroundColor.match(/\d+/g).map(Number);
+      return { r, g, b, ratio: box.width / box.height,
         declared: Number(img.getAttribute('width')) / Number(img.getAttribute('height')) };
     });
     expect((info.r + info.g + info.b) / 3).toBeLessThan(80);
@@ -508,7 +504,7 @@ test('placeholder tiles have the same height as the loaded photo', async ({ page
   await page.goto('/photos.html', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(300);
   const mismatched = await page.$$eval('.photo-item img', (imgs) => imgs
-    .filter((img) => (img.getAttribute('src') || '').startsWith('data:'))
+    .filter((img) => img.naturalWidth === 0)
     .map((img) => {
       const expected = img.getBoundingClientRect().width * Number(img.getAttribute('height')) / Number(img.getAttribute('width'));
       return Math.abs(img.getBoundingClientRect().height - expected);

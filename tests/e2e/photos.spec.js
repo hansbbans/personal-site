@@ -36,6 +36,10 @@ test.describe('Photo Gallery', () => {
     const total = await images.count();
     await expect(images.first()).toBeVisible();
 
+    // Photos far down the page have not been asked for yet
+    const loadedAtFirst = await images.evaluateAll((imgs) => imgs.filter((img) => img.naturalWidth > 0).length);
+    expect(loadedAtFirst).toBeLessThan(total);
+
     // Bring each photo on screen in turn, the way a reader scrolls through.
     // (scrollIntoViewIfNeeded waits for rendered frames, which headless
     // WebKit on Linux otherwise skips while the page is idle.)
@@ -43,8 +47,9 @@ test.describe('Photo Gallery', () => {
       await images.nth(i).scrollIntoViewIfNeeded();
     }
 
-    // Every photo has swapped its placeholder for a real image
-    await expect.poll(() => page.locator('.photo-item img[src*="images/"]').count(), { timeout: 10000 }).toBe(total);
+    // Every photo has loaded one of its optimized files
+    await expect.poll(() => images.evaluateAll((imgs) => imgs
+      .filter((img) => img.naturalWidth > 0 && img.currentSrc.includes('/images/optimized/')).length), { timeout: 10000 }).toBe(total);
   });
 
   test('should open lightbox on photo click', async ({ page }) => {
@@ -135,11 +140,9 @@ test.describe('Photo Gallery', () => {
     const lightboxImg = page.locator('.lightbox-content');
     await lightboxImg.waitFor({ state: 'visible' });
     
-    const imgSrc = await lightboxImg.getAttribute('src');
-    
-    // Should be loading original image, not optimized small version
-    expect(imgSrc).not.toContain('/optimized/small/');
-    expect(imgSrc).toMatch(/^images\//); // Should start with images/
+    // The small file from the grid shows first; a sharp one replaces it
+    await expect(lightboxImg).toHaveAttribute('src', /^images\/optimized\/xlarge\//);
+    expect(await lightboxImg.evaluate((img) => img.naturalWidth)).toBeGreaterThan(1200);
   });
 });
 

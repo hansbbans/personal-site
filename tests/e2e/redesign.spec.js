@@ -187,6 +187,41 @@ test.describe('Photos page', () => {
     await expect(page.locator('.photo-item.is-filtered-out')).toHaveCount(0);
   });
 
+  test('the full-size originals are never downloaded, in the grid or enlarged', async ({ page }) => {
+    const originals = [];
+    page.on('request', (req) => { if (/\/images\/[^/]+$/.test(new URL(req.url()).pathname)) originals.push(req.url()); });
+    await page.goto('/photos.html');
+    const images = page.locator('.photo-item img');
+    for (let i = 0; i < await images.count(); i++) await images.nth(i).scrollIntoViewIfNeeded();
+
+    await page.locator('.photo-item').first().click();
+    await expect(page.locator('#lightbox-img')).toHaveAttribute('src', /optimized\/xlarge/);
+    await page.keyboard.press('ArrowRight');
+    await expect(page.locator('.lightbox-counter')).toHaveText(/^2 \//);
+    await expect(page.locator('#lightbox-img')).toHaveAttribute('src', /optimized\/xlarge/);
+    expect(originals).toEqual([]);
+  });
+
+  test('an enlarged photo holds its size while the sharp file loads', async ({ page }) => {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await page.route(/optimized\/xlarge\//, async (route) => { await held; await route.continue(); });
+    await page.goto('/photos.html');
+    const first = page.locator('.photo-item img').first();
+    await expect.poll(() => first.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+    await first.click();
+
+    const viewer = page.locator('#lightbox-img');
+    await expect(viewer).toHaveAttribute('src', /optimized\/(small|medium|large)\//);
+    const before = await viewer.boundingBox();
+    expect(before.width).toBeGreaterThan(page.viewportSize().width * 0.5);
+
+    release();
+    await expect(viewer).toHaveAttribute('src', /optimized\/xlarge/);
+    const after = await viewer.boundingBox();
+    expect(after).toEqual(before);
+  });
+
   test('photos run newest first', async ({ page }) => {
     await page.goto('/photos.html');
     const years = (await page.locator('.photo-item .photo-year').allTextContents()).map(Number);

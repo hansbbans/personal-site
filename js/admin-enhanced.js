@@ -844,7 +844,7 @@ class PhotoAdminApp {
         // Generate new photo blocks
         const newPhotoBlocks = uploads.map(upload => `
                     <div class="photo-item"${this.photoItemAttrs(upload)}>
-                        <img src="${upload.uploadedPath}" alt="${this.escapeHtml(upload.alt || 'Photo')}"${this.dimensionAttrs(upload)} loading="lazy">
+                        <img src="${upload.uploadedPath}" alt="${this.escapeHtml(upload.alt || 'Photo')}"${this.dimensionAttrs(upload)} loading="lazy"${this.srcsetAttrs(upload.uploadedPath, upload)}>
                         <div class="photo-overlay">
                             <span class="photo-location">${this.escapeHtml(upload.location)}</span>
                             <span class="photo-year">${this.escapeHtml(upload.year)}</span>
@@ -1013,6 +1013,19 @@ class PhotoAdminApp {
         return width && height ? ` width="${width}" height="${height}"` : '';
     }
 
+    // The gallery shows one of these smaller files and leaves the original in
+    // src for the enlarged view. Same attributes as photoSrcset() in
+    // js/photo-loader.js, which also covers a photo whose files don't exist yet.
+    srcsetAttrs(path, { width, height }) {
+        const filename = path.split('/').pop();
+        if (/[\s,]/.test(filename)) return '';
+        const portrait = Number(width) > 0 && Number(height) > Number(width);
+        const srcset = Object.entries({ small: 400, medium: 800, large: 1200 })
+            .map(([size, edge]) => `images/optimized/${size}/${filename} ${portrait ? Math.round(edge * width / height) : edge}w`)
+            .join(', ');
+        return ` srcset="${srcset}" sizes="(max-width: 520px) 100vw, (max-width: 960px) 50vw, (max-width: 1248px) 33vw, 24rem"`;
+    }
+
     // absoluteImageUrls is for the admin preview only; committed HTML must keep
     // the site's relative image paths.
     generatePreviewHtml({ absoluteImageUrls = false } = {}) {
@@ -1025,7 +1038,7 @@ class PhotoAdminApp {
         // Generate updated photo blocks
         const photoBlocks = activePhotos.map(photo => `
                     <div class="photo-item"${this.photoItemAttrs(photo)}>
-                        <img src="${absoluteImageUrls ? this.getImageUrl(photo.src) : photo.src}" alt="${this.escapeHtml(photo.alt)}"${this.dimensionAttrs(photo)} loading="lazy">
+                        <img src="${absoluteImageUrls ? this.getImageUrl(photo.src) : photo.src}" alt="${this.escapeHtml(photo.alt)}"${this.dimensionAttrs(photo)} loading="lazy"${absoluteImageUrls ? '' : this.srcsetAttrs(photo.src, photo)}>
                         <div class="photo-overlay">
                             <span class="photo-location${photo.locationUnknown && photo.location === photo.originalLocation ? ' photo-location-unknown' : ''}">${this.escapeHtml(photo.location)}</span>
                             ${photo.year ? `<span class="photo-year">${this.escapeHtml(photo.year)}</span>` : ''}

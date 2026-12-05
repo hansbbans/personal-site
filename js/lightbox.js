@@ -1,4 +1,8 @@
-// Enhanced lightbox with photo navigation
+// Photo viewer: one photo at a time, with arrows, keys and swipes
+
+// Longest edge of the files in images/optimized/xlarge
+const SHARP_EDGE = 2048;
+
 class PhotoLightbox {
     constructor() {
         this.lightbox = document.getElementById('lightbox');
@@ -36,8 +40,8 @@ class PhotoLightbox {
             return [{
                 element: item,
                 img: img,
-                // photo-loader swaps src for a placeholder until the photo scrolls into view
-                src: img.dataset.fullSrc || img.src,
+                // The full-size original; the grid itself shows smaller files from srcset
+                src: img.getAttribute('src'),
                 alt: img.alt || 'Photo'
             }];
         });
@@ -189,42 +193,62 @@ class PhotoLightbox {
         this.updateLightboxContent();
     }
 
+    sizedSrc(photo, size) {
+        return `images/optimized/${size}/${photo.src.split('/').pop()}`;
+    }
+
+    load(src) {
+        return new Promise((resolve, reject) => {
+            const probe = new Image();
+            probe.onload = resolve;
+            probe.onerror = reject;
+            probe.src = src;
+        });
+    }
+
+    // The grid has already downloaded a small file of this photo, so that
+    // shows at once and a sharp one replaces it when it arrives. The original
+    // is 15 MB and up: it loads only on a screen large enough to show the
+    // difference, or when the sharp file is missing.
+    showPhoto(photo) {
+        const img = this.lightboxImg;
+        const request = this.request = (this.request || 0) + 1;
+        const stillShowing = () => request === this.request;
+        const show = (src) => {
+            if (stillShowing()) img.src = src;
+        };
+
+        // The box takes the photo's shape, so nothing moves when files swap
+        const thumb = photo.img;
+        const width = Number(thumb.getAttribute('width')) || thumb.naturalWidth;
+        const height = Number(thumb.getAttribute('height')) || thumb.naturalHeight;
+        if (width && height) img.style.setProperty('--ratio', width / height);
+        else img.style.removeProperty('--ratio');
+
+        img.alt = photo.alt;
+        img.src = thumb.currentSrc || this.sizedSrc(photo, 'small');
+
+        const sharp = this.sizedSrc(photo, 'xlarge');
+        this.load(sharp)
+            .then(() => {
+                show(sharp);
+                if (!stillShowing()) return null;
+
+                // Have the next photo ready before it is asked for
+                const next = this.photoItems[(this.currentIndex + 1) % this.photoItems.length];
+                if (next !== photo) this.load(this.sizedSrc(next, 'xlarge')).catch(() => {});
+
+                const drawn = Math.max(img.clientWidth, img.clientHeight) * (window.devicePixelRatio || 1);
+                return drawn > SHARP_EDGE * 1.5 ? this.load(photo.src).then(() => show(photo.src)) : null;
+            })
+            .catch(() => show(photo.src));
+    }
+
     updateLightboxContent() {
         if (!this.photoItems[this.currentIndex]) return;
 
         const currentPhoto = this.photoItems[this.currentIndex];
-        
-        // Get the original high-quality image for lightbox
-        const originalSrc = currentPhoto.src;
-        const filename = originalSrc.split('/').pop();
-        
-        // Always use the original uncompressed image in lightbox for best quality
-        let bestSrc;
-        if (originalSrc.includes('/optimized/')) {
-            // If currently showing optimized version, get original
-            bestSrc = `images/${filename}`;
-        } else {
-            // Already showing original
-            bestSrc = originalSrc;
-        }
-
-        // Update image with smooth transition
-        this.lightboxImg.style.opacity = '0.5';
-        
-        // Create new image to preload
-        const tempImg = new Image();
-        tempImg.onload = () => {
-            this.lightboxImg.src = bestSrc;
-            this.lightboxImg.alt = currentPhoto.alt;
-            this.lightboxImg.style.opacity = '1';
-        };
-        tempImg.onerror = () => {
-            // Fallback to original if optimized version fails
-            this.lightboxImg.src = originalSrc;
-            this.lightboxImg.alt = currentPhoto.alt;
-            this.lightboxImg.style.opacity = '1';
-        };
-        tempImg.src = bestSrc;
+        this.showPhoto(currentPhoto);
 
         // Where and when, for the photos that have a known place
         if (this.lightboxCaption) {
