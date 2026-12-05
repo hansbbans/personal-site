@@ -4,6 +4,7 @@
 // into when it is sent in a message or posted. Each card is that page's
 // question and its short answer, set like the page itself; the food and home
 // cards also carry the dot map of the home city.
+// Also makes apple-touch-icon.png from favicon.svg.
 //
 //   npm run cards
 //
@@ -58,6 +59,7 @@ const CARDS = [
 
 const WIDTH = 1200;
 const HEIGHT = 630;
+const ICON = 180;
 
 // What a card says, for the og:image:alt of the page it belongs to
 const cardAlt = (card) => `${card.question.replace(/<[^>]+>/g, '')} ${card.answer}`;
@@ -95,10 +97,19 @@ async function makeCards(root) {
         await page.screenshot({ path: path.join(out, `${card.page}.png`) });
         console.log(`made  images/share/${card.page}.png`);
     }
+
+    // The icon a phone uses when the site is saved to its home screen: the
+    // favicon, square to the edges because the phone rounds the corners itself
+    const icon = fs.readFileSync(path.join(root, 'favicon.svg'), 'utf8').replace(/ rx="[^"]*"/, '');
+    await page.setViewportSize({ width: ICON, height: ICON });
+    await page.setContent(`<style>html, body { margin: 0; } svg { display: block; width: ${ICON}px; height: ${ICON}px; }</style>${icon}`);
+    await page.screenshot({ path: path.join(root, 'apple-touch-icon.png') });
+    console.log('made  apple-touch-icon.png');
+
     await browser.close();
 }
 
-module.exports = { CARDS, WIDTH, HEIGHT, cardAlt };
+module.exports = { CARDS, WIDTH, HEIGHT, ICON, cardAlt };
 
 if (require.main === module) {
     makeCards(path.join(__dirname, '..')).catch((error) => {

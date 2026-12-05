@@ -3,7 +3,7 @@
 // cards that exist, are the size they claim, and say what the tags say.
 const fs = require('fs');
 const path = require('path');
-const { CARDS, WIDTH, HEIGHT, cardAlt } = require('../../scripts/share-cards.js');
+const { CARDS, WIDTH, HEIGHT, ICON, cardAlt } = require('../../scripts/share-cards.js');
 
 const root = path.join(__dirname, '../..');
 const meta = (html, name) => html.match(new RegExp(`<meta (?:property|name)="${name}" content="([^"]*)"`))?.[1];
@@ -33,4 +33,12 @@ describe.each(CARDS)('the card for $page.html', (card) => {
 test('every page that can be shared has a card', () => {
   const pages = fs.readdirSync(root).filter((name) => /\.html$/.test(name) && !/admin/.test(name) && name !== '404.html');
   expect(pages.sort()).toEqual(CARDS.map((card) => `${card.page}.html`).sort());
+});
+
+test('the home-screen icon is there, square, and every page names it', () => {
+  const png = fs.readFileSync(path.join(root, 'apple-touch-icon.png'));
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([ICON, ICON]);
+  for (const card of CARDS) {
+    expect(fs.readFileSync(path.join(root, `${card.page}.html`), 'utf8')).toContain('<link rel="apple-touch-icon" href="apple-touch-icon.png">');
+  }
 });
