@@ -1,4 +1,4 @@
-// Mobile Menu Toggle with scroll lock
+// The footer's year, and the phone menu: a full page of links with the rest of the page locked behind it
 document.addEventListener('DOMContentLoaded', () => {
     const currentYear = String(new Date().getFullYear());
     document.querySelectorAll('.js-year').forEach((node) => {
@@ -26,12 +26,17 @@ document.addEventListener('DOMContentLoaded', () => {
         navMenu.inert = hidden;
     }
 
+    // The open menu covers the page, so nothing behind it can take focus
+    const behindMenu = document.querySelectorAll('main, footer, .nav-brand, .theme-toggle, .skip-link');
+
     function setMenuOpen(isOpen) {
         mobileMenuToggle.classList.toggle('active', isOpen);
         navMenu.classList.toggle('active', isOpen);
         mobileMenuToggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
         document.body.style.overflow = isOpen ? 'hidden' : '';
+        behindMenu.forEach((el) => { el.inert = isOpen; });
         syncMenuVisibility();
+        if (isOpen) navMenu.querySelector('a')?.focus();
     }
 
     mobileMenuToggle.setAttribute('aria-expanded', 'false');

@@ -859,6 +859,7 @@ class PhotoAdminApp {
         }
         
         html = html.substring(0, markerPos + marker.length) + '\n' + newPhotoBlocks + html.substring(markerPos + marker.length);
+        html = this.syncWrittenIn(html);
 
         // Commit updated HTML
         const updateResponse = await fetch(
@@ -1013,6 +1014,19 @@ class PhotoAdminApp {
         return width && height ? ` width="${width}" height="${height}"` : '';
     }
 
+    // The page carries a row of year buttons and a srcset per photo, both
+    // worked out from its photos (js/photo-page.js). Saving the page brings
+    // them up to date; a page they can't be written into is saved as it is,
+    // and the gallery's own scripts fill them in when it loads.
+    syncWrittenIn(html) {
+        try {
+            return PhotoPage.syncPhotoPage(html);
+        } catch (error) {
+            console.warn('Saved photos.html without refreshing its year buttons:', error);
+            return html;
+        }
+    }
+
     // absoluteImageUrls is for the admin preview only; committed HTML must keep
     // the site's relative image paths.
     generatePreviewHtml({ absoluteImageUrls = false } = {}) {
@@ -1060,8 +1074,8 @@ class PhotoAdminApp {
         }
         
         html = html.substring(0, gridStart) + '\n' + photoBlocks + '\n                ' + html.substring(actualGridEnd);
-        
-        return html;
+
+        return this.syncWrittenIn(html);
     }
 
     closePreview() {

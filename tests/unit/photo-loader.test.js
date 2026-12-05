@@ -1,218 +1,100 @@
-// Unit tests for photo loader functionality
 /**
  * @jest-environment jsdom
  */
+// photo-loader.js: gallery photos load from srcset; the script fills in a
+// missing srcset and falls back to the original when a file is missing.
+const fs = require('fs');
+const path = require('path');
 
-// Mock Intersection Observer
-global.IntersectionObserver = jest.fn(() => ({
-  observe: jest.fn(),
-  unobserve: jest.fn(),
-  disconnect: jest.fn(),
-}));
+const root = path.join(__dirname, '../..');
+const { photoSrcset, setUpPhoto, PHOTO_GRID_SIZES } = require('../../js/photo-loader.js');
 
-// Mock Image constructor
-global.Image = class {
-  constructor() {
-    setTimeout(() => {
-      if (this.onload) this.onload();
-    }, 100);
-  }
+const photo = (attrs) => {
+  document.body.innerHTML = `<div class="photo-item"><img ${attrs} alt="Photo" loading="lazy"></div>`;
+  return document.querySelector('img');
 };
 
-beforeEach(() => jest.useFakeTimers());
-afterEach(() => jest.useRealTimers());
+afterEach(() => {
+  document.body.innerHTML = '';
+});
 
-const loadPhotoLoader = () => {
-  const src = require('fs').readFileSync(require('path').join(__dirname, '../../js/photo-loader.js'), 'utf8');
-  // The class is a script-level declaration; expose it the way a browser global would be.
-  global.PhotoLoader = new Function(`${src}\nreturn PhotoLoader;`)();
-};
-
-describe('PhotoLoader', () => {
-  let photoLoader;
-  
-  beforeEach(() => {
-    // Set up DOM
-    document.body.innerHTML = `
-      <div class="photos-grid">
-        <div class="photo-item">
-          <img src="images/photo_1769612758616_0.jpg" alt="Photo" loading="lazy">
-          <div class="photo-overlay">
-            <span class="photo-location">Update location</span>
-            <span class="photo-year">2018</span>
-          </div>
-        </div>
-        <div class="photo-item">
-          <img src="images/photo_1769612759768_1.jpg" alt="Photo" loading="lazy">
-          <div class="photo-overlay">
-            <span class="photo-location">Update location</span>
-            <span class="photo-year">2017</span>
-          </div>
-        </div>
-      </div>
-    `;
-    
-    // Load PhotoLoader class (simulate loading from file)
-    loadPhotoLoader();
-  });
-
-  afterEach(() => {
-    document.body.innerHTML = '';
-    jest.clearAllMocks();
-  });
-
-  test('should initialize with photo items', () => {
-    photoLoader = new PhotoLoader();
-    
-    expect(photoLoader.images).toBeDefined();
-    expect(photoLoader.observer).toBeDefined();
-    expect(photoLoader.images.size).toBe(2);
-  });
-
-  test('should create intersection observer', () => {
-    photoLoader = new PhotoLoader();
-    
-    expect(IntersectionObserver).toHaveBeenCalledWith(
-      expect.any(Function),
-      expect.objectContaining({
-        rootMargin: '50px',
-        threshold: 0.1
-      })
+describe('photoSrcset', () => {
+  test('a landscape photo is as wide as the longest edge of each size', () => {
+    expect(photoSrcset('a.jpg', 1200, 800)).toBe(
+      'images/optimized/small/a.jpg 400w, images/optimized/medium/a.jpg 800w, images/optimized/large/a.jpg 1200w'
     );
   });
 
-  test('should set up photo items correctly', () => {
-    photoLoader = new PhotoLoader();
-    
-    const photoItems = document.querySelectorAll('.photo-item');
-    photoItems.forEach(item => {
-      const img = item.querySelector('img');
-      expect(photoLoader.images.has(img)).toBe(true);
-      
-      const imageData = photoLoader.images.get(img);
-      expect(imageData).toMatchObject({
-        small: expect.stringContaining('images/optimized/small/'),
-        medium: expect.stringContaining('images/optimized/medium/'),
-        large: expect.stringContaining('images/optimized/large/'),
-        loaded: false,
-        item: item
-      });
-    });
+  test('a portrait photo is narrower, so its real width is stated', () => {
+    expect(photoSrcset('a.jpg', 800, 1200)).toBe(
+      'images/optimized/small/a.jpg 267w, images/optimized/medium/a.jpg 533w, images/optimized/large/a.jpg 800w'
+    );
   });
 
-  test('should determine optimal image size based on container width', () => {
-    photoLoader = new PhotoLoader();
-    
-    const img = document.querySelector('img');
-    
-    // Mock container width
-    Object.defineProperty(img.closest('.photo-item'), 'offsetWidth', {
-      value: 300,
-      configurable: true
-    });
-    
-    expect(photoLoader.getOptimalSize(img)).toBe('small');
-    
-    // Change width
-    Object.defineProperty(img.closest('.photo-item'), 'offsetWidth', {
-      value: 600,
-      configurable: true
-    });
-    
-    expect(photoLoader.getOptimalSize(img)).toBe('medium');
-    
-    // Larger width
-    Object.defineProperty(img.closest('.photo-item'), 'offsetWidth', {
-      value: 900,
-      configurable: true
-    });
-    
-    expect(photoLoader.getOptimalSize(img)).toBe('large');
-  });
-
-  test('should set placeholder correctly', () => {
-    const img = document.querySelector('img');
-    const originalSrc = img.src;
-
-    photoLoader = new PhotoLoader();
-    
-    photoLoader.setPlaceholder(img);
-    
-    expect(img.src).not.toBe(originalSrc);
-    expect(img.src).toContain('data:image');
-    expect(img.style.filter).toBe('blur(10px)');
-  });
-
-  test('should load image with smooth transition', () => {
-    photoLoader = new PhotoLoader();
-    
-    const img = document.querySelector('img');
-    img.classList.add('photo-loading');
-    
-    photoLoader.loadImage(img);
-    jest.advanceTimersByTime(200);
-    
-    expect(img.classList.contains('photo-loading')).toBe(false);
-    expect(img.classList.contains('photo-loaded')).toBe(true);
-    
-    const imageData = photoLoader.images.get(img);
-    expect(imageData.loaded).toBe(true);
+  test('a photo with unknown dimensions is treated as landscape', () => {
+    expect(photoSrcset('a.jpg', 0, 0)).toContain('images/optimized/small/a.jpg 400w');
   });
 });
 
-describe('PhotoLoader Error Handling', () => {
-  beforeEach(() => {
-    document.body.innerHTML = `
-      <div class="photo-item">
-        <img src="images/photo_test.jpg" alt="Photo" loading="lazy">
-      </div>
-    `;
-    
-    // Mock Image with error
-    global.Image = class {
-      constructor() {
-        setTimeout(() => {
-          if (this.onerror) this.onerror();
-        }, 100);
-      }
-    };
-    
-    loadPhotoLoader();
+describe('setUpPhoto', () => {
+  test('gives a photo written without a srcset its optimized sizes', () => {
+    const img = photo('src="images/a.jpg" width="800" height="1200"');
+    setUpPhoto(img);
+    expect(img.getAttribute('srcset')).toBe(photoSrcset('a.jpg', 800, 1200));
+    expect(img.getAttribute('sizes')).toBe(PHOTO_GRID_SIZES);
+    expect(img.getAttribute('src')).toBe('images/a.jpg');
   });
 
-  test('should handle image load errors gracefully', () => {
-    const img = document.querySelector('img');
-    const originalSrc = img.src;
-    const photoLoader = new PhotoLoader();
-    
-    photoLoader.loadImage(img);
-    jest.advanceTimersByTime(200);
-    
-    // Should fallback to original src on error
-    expect(img.src).toBe(originalSrc);
-    expect(img.style.filter).toBe('none');
+  test('leaves a srcset that is already there alone', () => {
+    const img = photo('src="images/a.jpg" srcset="images/optimized/small/a.jpg 400w" sizes="10rem"');
+    setUpPhoto(img);
+    expect(img.getAttribute('srcset')).toBe('images/optimized/small/a.jpg 400w');
+    expect(img.getAttribute('sizes')).toBe('10rem');
+  });
+
+  test('falls back to the original when an optimized file is missing', () => {
+    const img = photo('src="images/a.jpg" width="1200" height="800"');
+    setUpPhoto(img);
+    img.dispatchEvent(new Event('error'));
+    expect(img.hasAttribute('srcset')).toBe(false);
+    expect(img.hasAttribute('sizes')).toBe(false);
+    expect(img.getAttribute('src')).toBe('images/a.jpg');
+  });
+
+  test('falls back at once when the photo had already failed', () => {
+    const img = photo('src="images/a.jpg" srcset="images/optimized/small/a.jpg 400w"');
+    Object.defineProperty(img, 'complete', { value: true });
+    Object.defineProperty(img, 'naturalWidth', { value: 0 });
+    setUpPhoto(img);
+    expect(img.hasAttribute('srcset')).toBe(false);
+  });
+
+  test('skips the srcset for a file name it cannot be written with', () => {
+    const img = photo('src="images/my photo, final.jpg"');
+    setUpPhoto(img);
+    expect(img.hasAttribute('srcset')).toBe(false);
   });
 });
 
-describe('PhotoLoader Integration', () => {
-  test('should work with dynamically added photos', () => {
-    document.body.innerHTML = '<div class="photos-grid"></div>';
-    
-    loadPhotoLoader();
-    const photoLoader = new PhotoLoader();
-    
-    expect(photoLoader.images.size).toBe(0);
-    
-    // Add photo dynamically
-    document.querySelector('.photos-grid').innerHTML = `
-      <div class="photo-item">
-        <img src="images/new_photo.jpg" alt="Photo" loading="lazy">
-      </div>
-    `;
-    
-    // Re-scan photo items
-    photoLoader.setupPhotoItems();
-    
-    expect(photoLoader.images.size).toBe(1);
+describe('the gallery page', () => {
+  const html = fs.readFileSync(path.join(root, 'photos.html'), 'utf8');
+  const tags = html.match(/<img src="images\/[^"/]+"[^>]*>/g);
+
+  test('every photo already carries the srcset the script would give it', () => {
+    expect(tags.length).toBeGreaterThan(0);
+    for (const tag of tags) {
+      const attr = (name) => tag.match(new RegExp(` ${name}="([^"]*)"`))[1];
+      const filename = attr('src').split('/').pop();
+      expect(attr('srcset')).toBe(photoSrcset(filename, Number(attr('width')), Number(attr('height'))));
+      expect(attr('sizes')).toBe(PHOTO_GRID_SIZES);
+      expect(attr('loading')).toBe('lazy');
+    }
+  });
+
+  test('the admin tool gets its srcset from the same code, loaded ahead of it', () => {
+    const admin = fs.readFileSync(path.join(root, 'admin-enhanced.html'), 'utf8');
+    const scripts = [...admin.matchAll(/<script src="(js\/[^"?]+)/g)].map((m) => m[1]);
+    expect(scripts).toEqual(['js/photo-loader.js', 'js/photo-page.js', 'js/admin-enhanced.js']);
+    expect(fs.readFileSync(path.join(root, 'js/admin-enhanced.js'), 'utf8')).not.toMatch(/images\/optimized/);
   });
 });

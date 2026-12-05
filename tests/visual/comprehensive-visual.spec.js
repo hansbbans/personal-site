@@ -4,7 +4,7 @@ const { test, expect } = require('@playwright/test');
 // Key pages to test
 const PAGES = [
   { name: 'homepage', path: '/', selector: 'body' },
-  { name: 'food', path: '/food.html', selector: '#foodGrid', waitFor: '.personality-grid' },
+  { name: 'food', path: '/food.html', selector: '#foodGrid', waitFor: '.food-card' },
   { name: 'photos', path: '/photos.html', selector: '.photos-grid', waitFor: '.photo-item' },
 ];
 
@@ -17,6 +17,28 @@ const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false },
   { name: 'desktop-large', width: 1920, height: 1080, deviceScaleFactor: 1, isMobile: false },
 ];
+
+// Lazy images only load near the viewport, so walk the page once before a
+// full-page capture; otherwise the photos below the fold come and go.
+async function loadLazyImages(page) {
+  await page.evaluate(async () => {
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    for (let y = 0; y < document.documentElement.scrollHeight; y += window.innerHeight) {
+      window.scrollTo(0, y);
+      await pause(120);
+    }
+    window.scrollTo(0, 0);
+    const pending = [...document.images].filter((img) => img.offsetParent !== null && !img.complete);
+    await Promise.race([
+      Promise.all(pending.map((img) => new Promise((resolve) => {
+        img.addEventListener('load', resolve, { once: true });
+        img.addEventListener('error', resolve, { once: true });
+      }))),
+      pause(8000)
+    ]);
+    await pause(300);
+  });
+}
 
 test.describe('Visual Regression - Screenshot Diff Testing', () => {
   for (const page of PAGES) {
@@ -32,6 +54,8 @@ test.describe('Visual Regression - Screenshot Diff Testing', () => {
         await pwPage.waitForTimeout(1000);
       }
       
+      await loadLazyImages(pwPage);
+
       // Take full page screenshot for comparison
       await expect(pwPage).toHaveScreenshot(`${page.name}-desktop.png`, {
         fullPage: true,
@@ -73,6 +97,8 @@ test.describe('Mobile Viewport Testing - Layout Break Detection', () => {
           console.warn(`⚠️  Horizontal overflow detected on ${page.name} at ${viewport.name}`);
         }
         
+        await loadLazyImages(pwPage);
+
         // Take screenshot for visual comparison
         const screenshotName = `${page.name}-${viewport.name}.png`;
         await expect(pwPage).toHaveScreenshot(screenshotName, {

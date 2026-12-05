@@ -42,3 +42,7 @@ build/
 
 # Google Maps Takeout data
 maps-data/
+
+# Test output
+test-results/
+playwright-report/

@@ -1,0 +1,12 @@
+/* Applied only while a screenshot is being compared (see the comprehensive
+   Playwright config). The photos themselves are left out: these screenshots
+   check layout, and with the photos in them the baselines weigh 80 MB and
+   change with whichever photos happen to have loaded. Each photo keeps its
+   box, filled with the placeholder colour. */
+.photo-item img,
+.photo-strip img,
+.lightbox-content {
+    object-fit: none !important;
+    object-position: 300vw 300vh !important;
+    background: var(--wash) !important;
+}

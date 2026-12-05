@@ -1,5 +1,6 @@
 // Comprehensive Visual Testing Configuration
 const { defineConfig, devices } = require('@playwright/test');
+const path = require('path');
 
 module.exports = defineConfig({
   testDir: './tests/visual',
@@ -32,7 +33,9 @@ module.exports = defineConfig({
       // Hide caret for consistent text input screenshots
       caret: 'hide',
       // Scale to reduce flaky diffs from different monitor DPIs
-      scale: 'device'
+      scale: 'device',
+      // Leaves the photos out of the comparison; the file says why
+      stylePath: path.join(__dirname, 'tests/visual/screenshot.css')
     },
   },
 

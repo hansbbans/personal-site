@@ -92,7 +92,7 @@ test.describe('Food page keyboard', () => {
     await page.route(/maps\.googleapis\.com/, (route) => route.abort());
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/food.html');
-    await page.waitForSelector('.card-interactive');
+    await page.waitForSelector('.food-card');
     await page.addStyleTag({ content: 'html { scroll-behavior: auto !important; }' });
     await page.keyboard.press('End');
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
@@ -100,7 +100,7 @@ test.describe('Food page keyboard', () => {
 });
 
 test.describe('Books page', () => {
-  const books = Array.from({ length: 12 }, (_, i) => [`Book ${i}`, `Author ${i}`, 'Fiction', '4', '', '', '']);
+  const books = Array.from({ length: 12 }, (_, i) => [`Book ${i}`, `Author ${i}`, 'Fiction', '4', '', '', `https://www.amazon.com/dp/B00000000${i % 10}`]);
   const stubSheets = (page) => page.route(/sheets\.googleapis\.com/, (route) =>
     route.fulfill({ contentType: 'application/json', body: JSON.stringify({ values: [['Title', 'Author', 'Category'], ...books] }) }));
 
@@ -109,21 +109,19 @@ test.describe('Books page', () => {
       await stubSheets(page);
       await page.setViewportSize({ width, height: 900 });
       await page.goto('/books.html');
-      await page.waitForSelector('.book-cover-item');
+      await page.waitForSelector('.book');
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow).toBeLessThanOrEqual(0);
     });
   }
 
-  test('book covers can be opened with the keyboard', async ({ page }) => {
+  test('each book is one stop for the keyboard: its title, which leads to the book', async ({ page }) => {
     await stubSheets(page);
     await page.goto('/books.html');
-    const cover = page.locator('.book-cover-item').first();
-    await cover.focus();
-    expect(await cover.evaluate((el) => el === document.activeElement)).toBe(true);
-    await page.keyboard.press('Enter');
-    await expect(page.locator('.book-detail-panel.visible')).toHaveCount(1);
-    await expect(cover).toHaveAttribute('aria-expanded', 'true');
+    await page.waitForSelector('.book');
+    const stops = await page.locator('.book').first().evaluate((book) =>
+      [...book.querySelectorAll('a')].filter((a) => a.tabIndex >= 0).map((a) => [a.textContent.trim(), a.getAttribute('href')]));
+    expect(stops).toEqual([['Book 0', 'https://www.amazon.com/dp/B000000000']]);
   });
 });
 
@@ -179,7 +177,11 @@ test.describe('Food page map', () => {
     categories: { Asian: { emoji: '🥢', subcategories: ['Japanese'] }, 'Bars & Drinks': { emoji: '🍸', subcategories: ['Cocktail Bars'] } },
     cities: [
       { name: 'NYC', restaurants: [place('Nyc One', 40.72, -74.0), place('Nyc Two', 40.73, -73.99)] },
-      { name: 'Kyoto', restaurants: [place('Kyoto One', 35.0, 135.76), place('Kyoto Two', 35.02, 135.78)] }
+      // A dozen places, which is what it takes for a city to get a filter row
+      { name: 'Kyoto', restaurants: [
+        ...Array.from({ length: 11 }, (_, i) => place(`Kyoto ${i + 1}`, 35.0 + i * 0.002, 135.76 + i * 0.002)),
+        // No coordinates, so filtering to bars leaves the map nothing to plot
+        { name: 'Kyoto Bar', mainCategory: 'Bars & Drinks', subcategory: 'Cocktail Bars', address: 'Bar St' }] }
     ]
   };
 
@@ -199,18 +201,30 @@ test.describe('Food page map', () => {
       await route.continue();
     });
     await page.goto('/food.html');
-    await page.waitForSelector('.card-interactive');
+    await page.waitForSelector('.food-card');
     expect(errors).toEqual([]);
     expect(await page.evaluate(() => window.__mapCreated === true)).toBe(true);
   });
 
-  test('empty filter result keeps the map on the selected city', async ({ page }) => {
+  test('filters only offer the kinds of place a city has', async ({ page }) => {
     await stubMaps(page);
     await page.goto('/food.html');
-    await page.waitForSelector('.card-interactive');
+    await page.waitForSelector('.food-card');
+    // The stubbed NYC is two places of one kind, so there is nothing to filter
+    await expect(page.locator('#mainCategoryFilters')).toBeHidden();
+    await page.locator('.city-tab', { hasText: 'Kyoto' }).click();
+    await expect(page.locator('#mainCategoryFilters')).toBeVisible();
+    await expect(page.locator('.main-category-pill')).toHaveText([/All\s*12/, /Asian\s*11/, /Bars & Drinks\s*1/]);
+  });
+
+  test('a filter with nothing to plot keeps the map on the selected city', async ({ page }) => {
+    await stubMaps(page);
+    await page.goto('/food.html');
+    await page.waitForSelector('.food-card');
     await page.click('#mapToggle');
     await page.locator('.city-tab', { hasText: 'Kyoto' }).click();
     await page.click('.main-category-pill[data-category="Bars & Drinks"]');
+    await expect(page.locator('.food-card')).toHaveCount(1);
     const last = await page.evaluate(() => window.__mapCenters[window.__mapCenters.length - 1]);
     // Kyoto is ~35.0N 135.7E, not the NYC fallback
     expect(last.lat).toBeGreaterThan(34);
@@ -292,7 +306,7 @@ test.describe('Food admin add form', () => {
 });
 
 test.describe('Sheets API errors', () => {
-  for (const [path, grid, message] of [['/books.html', '#booksGrid', 'Unable to load books.'], ['/gear.html', '#gearGrid', 'Unable to load gear.']]) {
+  for (const [path, grid, message] of [['/books.html', 'main', 'The list didn’t load.'], ['/gear.html', '#gearGrid', 'The list didn’t load.']]) {
     test(`${path} shows the load error when the Sheets API returns an error`, async ({ page }) => {
       await page.route(/sheets\.googleapis\.com/, (route) => route.fulfill({
         status: 403, contentType: 'application/json',
@@ -377,17 +391,23 @@ test.describe('Dark mode contrast', () => {
     ] }) }));
   });
 
-  test('primary button on the home page', async ({ page }) => {
+  test('questions, the marked city and the answers on the home page', async ({ page }) => {
     await page.goto('/index.html');
-    expect(await contrastOf(page.locator('.cta-primary'))).toBeGreaterThanOrEqual(3);
+    await page.waitForSelector('.city-multiple svg');
+    // Large display type needs 3:1, running text 4.5:1
+    expect(await contrastOf(page.locator('.qa .question a').first())).toBeGreaterThanOrEqual(3);
+    expect(await contrastOf(page.locator('#foodQuestionCity'))).toBeGreaterThanOrEqual(3);
+    expect(await contrastOf(page.locator('.qa .answer').first())).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastOf(page.locator('.city-multiple span').first())).toBeGreaterThanOrEqual(4.5);
   });
 
-  test('active category pill, its count and the Amazon button on the books page', async ({ page }) => {
+  test('active category pill, its count, and a book\'s title and author on the books page', async ({ page }) => {
     await page.goto('/books.html');
-    expect(await contrastOf(page.locator('.category-pill.active').first())).toBeGreaterThanOrEqual(3);
-    expect(await contrastOf(page.locator('.category-pill.active .count').first())).toBeGreaterThanOrEqual(3);
-    await page.locator('.book-cover-item').first().click();
-    expect(await contrastOf(page.locator('.btn-amazon'))).toBeGreaterThanOrEqual(3);
+    await page.waitForSelector('.book');
+    expect(await contrastOf(page.locator('.category-pill.active').first())).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastOf(page.locator('.category-pill.active .count').first())).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastOf(page.locator('.book-title').first())).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastOf(page.locator('.book-author').first())).toBeGreaterThanOrEqual(4.5);
   });
 
   test('home-city count badge on the food page', async ({ page }) => {
@@ -396,55 +416,19 @@ test.describe('Dark mode contrast', () => {
   });
 });
 
-test.describe('Books detail panel scrolling', () => {
-  const books = Array.from({ length: 30 }, (_, i) => [`Book ${i}`, `Author ${i}`, 'Fiction', '4', 'Read', 'Some notes', '']);
-  test.beforeEach(async ({ page }) => {
-    await page.route(/sheets\.googleapis\.com/, (route) =>
-      route.fulfill({ contentType: 'application/json', body: JSON.stringify({ values: [['Title', 'Author', 'Category'], ...books] }) }));
-    await page.setViewportSize({ width: 375, height: 667 });
-    await page.goto('/books.html');
-  });
-
-  const panelVsNav = (page) => page.evaluate(() => ({
-    navBottom: document.querySelector('.navbar').getBoundingClientRect().bottom,
-    panel: document.querySelector('.book-detail-panel.visible').getBoundingClientRect().toJSON()
-  }));
-
-  test('opening a second book does not hide its panel under the sticky nav', async ({ page }) => {
-    await page.locator('.book-cover-item').nth(0).click();
-    await page.waitForTimeout(800);
-    await page.locator('.book-cover-item').nth(14).click();
-    await page.waitForTimeout(1000);
-    const { navBottom, panel } = await panelVsNav(page);
-    expect(panel.top).toBeGreaterThanOrEqual(navBottom);
-  });
-
-  test('a panel below the fold is scrolled into view', async ({ page }) => {
-    await page.locator('.book-cover-item').nth(14).click();
-    await page.waitForTimeout(1000);
-    const { navBottom, panel } = await panelVsNav(page);
-    expect(panel.top).toBeGreaterThanOrEqual(navBottom);
-    expect(panel.top).toBeLessThan(667);
-  });
-});
-
 test.describe('Photo placeholders', () => {
   test('placeholders match the theme and the photo shape', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
-    // Hold optimized images so the placeholders stay up
+    // Hold the photos back so the empty tiles stay up
     await page.route(/images\/optimized\//, async (route) => {
       await new Promise((r) => setTimeout(r, 5000));
       await route.abort().catch(() => {});
     });
     await page.goto('/photos.html', { waitUntil: 'domcontentloaded' });
-    const info = await page.locator('.photo-item img').first().evaluate(async (img) => {
-      await img.decode().catch(() => {});
-      const c = document.createElement('canvas');
-      c.width = img.naturalWidth; c.height = img.naturalHeight;
-      const ctx = c.getContext('2d');
-      ctx.drawImage(img, 0, 0);
-      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
-      return { r, g, b, ratio: img.naturalWidth / img.naturalHeight, attrRatio: img.width / img.height,
+    const info = await page.locator('.photo-item img').first().evaluate((img) => {
+      const box = img.getBoundingClientRect();
+      const [r, g, b] = getComputedStyle(img).backgroundColor.match(/\d+/g).map(Number);
+      return { r, g, b, ratio: box.width / box.height,
         declared: Number(img.getAttribute('width')) / Number(img.getAttribute('height')) };
     });
     expect((info.r + info.g + info.b) / 3).toBeLessThan(80);
@@ -487,7 +471,7 @@ test('placeholder tiles have the same height as the loaded photo', async ({ page
   await page.goto('/photos.html', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(300);
   const mismatched = await page.$$eval('.photo-item img', (imgs) => imgs
-    .filter((img) => (img.getAttribute('src') || '').startsWith('data:'))
+    .filter((img) => img.naturalWidth === 0)
     .map((img) => {
       const expected = img.getBoundingClientRect().width * Number(img.getAttribute('height')) / Number(img.getAttribute('width'));
       return Math.abs(img.getBoundingClientRect().height - expected);

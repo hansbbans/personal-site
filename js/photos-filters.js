@@ -1,66 +1,52 @@
+// Photos page: a row of years above the grid; pick one to see only that year
 document.addEventListener('DOMContentLoaded', () => {
     const grid = document.querySelector('.photos-grid');
-    const yearSelect = document.getElementById('photoYearFilter');
-    const locationSelect = document.getElementById('photoLocationFilter');
-    const clearButton = document.getElementById('photoFilterClear');
-    const countLabel = document.getElementById('photoFilterCount');
+    const row = document.getElementById('photoYears');
+    if (!grid || !row) return;
 
-    if (!grid || !yearSelect || !locationSelect || !clearButton || !countLabel) {
-        return;
-    }
+    const items = Array.from(grid.querySelectorAll('.photo-item')).map((item) => ({
+        item,
+        year: item.querySelector('.photo-year')?.textContent.trim() || ''
+    }));
+    const years = [...new Set(items.map((entry) => entry.year).filter(Boolean))]
+        .sort((a, b) => Number(b) - Number(a));
+    // One year of photos needs no filter
+    if (years.length < 2) return;
 
-    const items = Array.from(grid.querySelectorAll('.photo-item')).map((item) => {
-        const year = item.querySelector('.photo-year')?.textContent.trim() || '';
-        const locationEl = item.querySelector('.photo-location');
-        const isUnknownLocation = locationEl?.classList.contains('photo-location-unknown') || false;
-        const location = isUnknownLocation ? '' : (locationEl?.textContent.trim() || '');
-        return { item, year, location };
-    });
+    const makePill = (value, label, count) => {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'category-pill';
+        pill.dataset.year = value;
+        const number = document.createElement('span');
+        number.className = 'count';
+        number.textContent = count;
+        pill.append(`${label} `, number);
+        return pill;
+    };
 
-    const years = Array.from(new Set(items.map((entry) => entry.year).filter(Boolean))).sort((a, b) => Number(b) - Number(a));
-    const locations = Array.from(new Set(items.map((entry) => entry.location).filter(Boolean))).sort((a, b) => a.localeCompare(b));
-
-    const addOptions = (select, values, allLabel) => {
-        select.innerHTML = '';
-        const allOption = document.createElement('option');
-        allOption.value = 'all';
-        allOption.textContent = allLabel;
-        select.appendChild(allOption);
-
-        values.forEach((value) => {
-            const option = document.createElement('option');
-            option.value = value;
-            option.textContent = value;
-            select.appendChild(option);
+    let selected = 'all';
+    const apply = () => {
+        items.forEach(({ item, year }) => {
+            item.classList.toggle('is-filtered-out', selected !== 'all' && year !== selected);
+        });
+        row.querySelectorAll('.category-pill').forEach((pill) => {
+            const active = pill.dataset.year === selected;
+            pill.classList.toggle('active', active);
+            pill.setAttribute('aria-pressed', active ? 'true' : 'false');
         });
     };
 
-    const applyFilters = () => {
-        const selectedYear = yearSelect.value;
-        const selectedLocation = locationSelect.value;
-
-        let visibleCount = 0;
-        items.forEach(({ item, year, location }) => {
-            const yearMatch = selectedYear === 'all' || year === selectedYear;
-            const locationMatch = selectedLocation === 'all' || location === selectedLocation;
-            const isVisible = yearMatch && locationMatch;
-            item.classList.toggle('is-filtered-out', !isVisible);
-            if (isVisible) visibleCount += 1;
-        });
-
-        countLabel.textContent = `${visibleCount} shown`;
-    };
-
-    addOptions(yearSelect, years, 'All years');
-    addOptions(locationSelect, locations, 'All locations');
-
-    yearSelect.addEventListener('change', applyFilters);
-    locationSelect.addEventListener('change', applyFilters);
-    clearButton.addEventListener('click', () => {
-        yearSelect.value = 'all';
-        locationSelect.value = 'all';
-        applyFilters();
+    // The page is written with these same buttons, so redrawing moves nothing
+    row.replaceChildren(
+        makePill('all', 'All', items.length),
+        ...years.map((year) => makePill(year, year, items.filter((entry) => entry.year === year).length))
+    );
+    row.addEventListener('click', (event) => {
+        const pill = event.target instanceof Element ? event.target.closest('.category-pill') : null;
+        if (!pill) return;
+        selected = pill.dataset.year;
+        apply();
     });
-
-    applyFilters();
+    apply();
 });

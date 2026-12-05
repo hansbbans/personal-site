@@ -1,150 +1,55 @@
-// Enhanced photo loading with progressive enhancement and blur placeholders
-class PhotoLoader {
-    constructor() {
-        this.images = new Map();
-        this.observer = null;
-        this.init();
-    }
+// Gallery photos load natively. Each <img> lists its optimized sizes in
+// srcset, so the browser picks one for the screen, loads it when the photo
+// nears the viewport, and never touches the full-size original in src.
+//
+// This script covers the two cases plain markup can't: a photo written
+// without a srcset gets one, and a photo whose optimized files are missing
+// falls back to its original.
 
-    init() {
-        // Create intersection observer for lazy loading
-        this.observer = new IntersectionObserver(
-            (entries) => this.handleIntersection(entries),
-            {
-                rootMargin: '50px',
-                threshold: 0.1
-            }
-        );
+// Longest edge of each optimized size, in pixels
+const PHOTO_EDGES = { small: 400, medium: 800, large: 1200 };
 
-        // Setup all photo items
-        this.setupPhotoItems();
-    }
+// How wide a photo is drawn: one, two or three columns of the page
+const PHOTO_GRID_SIZES = '(max-width: 520px) 100vw, (max-width: 960px) 50vw, (max-width: 1248px) 33vw, 24rem';
 
-    setupPhotoItems() {
-        const photoItems = document.querySelectorAll('.photo-item');
-        
-        photoItems.forEach((item, index) => {
-            const img = item.querySelector('img');
-            if (!img) return;
-
-            const originalSrc = img.src;
-            // Keep the real path on the element; src is swapped for a placeholder below
-            img.dataset.fullSrc = img.getAttribute('src');
-            const filename = originalSrc.split('/').pop();
-            
-            // Store image info
-            this.images.set(img, {
-                small: `images/optimized/small/${filename}`,
-                medium: `images/optimized/medium/${filename}`,
-                large: `images/optimized/large/${filename}`,
-                original: originalSrc,
-                loaded: false,
-                item: item
-            });
-
-            // Replace with placeholder initially
-            this.setPlaceholder(img);
-            
-            // Add blur class
-            img.classList.add('photo-loading');
-            
-            // Start observing
-            this.observer.observe(item);
-        });
-    }
-
-    setPlaceholder(img) {
-        // Draw at the photo's own aspect ratio (from its width/height attributes)
-        // so the column layout doesn't jump when the real image arrives.
-        const w = Number(img.getAttribute('width')) || 4;
-        const h = Number(img.getAttribute('height')) || 3;
-        const canvas = document.createElement('canvas');
-        canvas.width = 20;
-        canvas.height = Math.max(1, Math.round(20 * h / w));
-        const ctx = canvas.getContext('2d');
-
-        // Theme-aware colors, so dark mode doesn't flash bright boxes
-        const styles = getComputedStyle(document.documentElement);
-        const from = styles.getPropertyValue('--bg-secondary').trim() || '#f0f0f0';
-        const to = styles.getPropertyValue('--border-light').trim() || '#e0e0e0';
-        const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-        gradient.addColorStop(0, from);
-        gradient.addColorStop(1, to);
-        ctx.fillStyle = gradient;
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        
-        img.src = canvas.toDataURL();
-        img.style.filter = 'blur(10px)';
-        // The tiny canvas can't hold the exact ratio (20x13 for 3:2), so pin
-        // it until the real image arrives.
-        if (img.getAttribute('width') && img.getAttribute('height')) {
-            img.style.aspectRatio = `${w} / ${h}`;
-        }
-    }
-
-    handleIntersection(entries) {
-        entries.forEach(entry => {
-            if (entry.isIntersecting) {
-                const photoItem = entry.target;
-                const img = photoItem.querySelector('img');
-                this.loadImage(img);
-                this.observer.unobserve(photoItem);
-            }
-        });
-    }
-
-    loadImage(img) {
-        const imageData = this.images.get(img);
-        if (!imageData || imageData.loaded) return;
-
-        // Determine which size to load based on viewport/container size
-        const size = this.getOptimalSize(img);
-        const src = imageData[size];
-
-        // Create new image for loading
-        const tempImg = new Image();
-        
-        tempImg.onload = () => {
-            // Smooth transition
-            img.style.transition = 'filter 0.3s ease';
-            img.src = src;
-            img.style.filter = 'none';
-            img.style.aspectRatio = '';
-            img.classList.remove('photo-loading');
-            img.classList.add('photo-loaded');
-            imageData.loaded = true;
-
-            // Add stagger animation
-            setTimeout(() => {
-                imageData.item.classList.add('loaded');
-            }, 50);
-        };
-
-        tempImg.onerror = () => {
-            console.warn(`Failed to load ${src}, falling back to original`);
-            img.src = imageData.original;
-            img.style.filter = 'none';
-            img.style.aspectRatio = '';
-        };
-
-        tempImg.src = src;
-    }
-
-    getOptimalSize(img) {
-        const container = img.closest('.photo-item');
-        if (!container) return 'medium';
-
-        const rect = container.getBoundingClientRect();
-        const width = rect.width || container.offsetWidth;
-
-        // Responsive size selection
-        if (width <= 400) return 'small';
-        if (width <= 800) return 'medium';
-        return 'large';
-    }
+// Each size is scaled to fit a square, so a portrait photo is narrower than
+// a landscape one in the same folder; srcset has to state the real width.
+function photoSrcset(filename, width, height) {
+    const portrait = width > 0 && height > width;
+    return Object.entries(PHOTO_EDGES)
+        .map(([size, edge]) => `images/optimized/${size}/${filename} ${portrait ? Math.round(edge * width / height) : edge}w`)
+        .join(', ');
 }
 
-// Initialize when DOM is ready
-document.addEventListener('DOMContentLoaded', () => {
-    new PhotoLoader();
-});
+function setUpPhoto(img) {
+    const original = img.getAttribute('src');
+    if (!original) return;
+
+    const filename = original.split('/').pop();
+    // A space or comma in the name can't be written in a srcset
+    if (!img.hasAttribute('srcset') && !/[\s,]/.test(filename)) {
+        const width = Number(img.getAttribute('width'));
+        const height = Number(img.getAttribute('height'));
+        img.setAttribute('sizes', PHOTO_GRID_SIZES);
+        img.setAttribute('srcset', photoSrcset(filename, width, height));
+    }
+
+    const useOriginal = () => {
+        img.removeAttribute('srcset');
+        img.removeAttribute('sizes');
+    };
+    // A photo near the top can fail before this script runs
+    if (img.complete && img.naturalWidth === 0) useOriginal();
+    else img.addEventListener('error', useOriginal, { once: true });
+}
+
+if (typeof document !== 'undefined') {
+    document.addEventListener('DOMContentLoaded', () => {
+        document.querySelectorAll('.photo-item img').forEach(setUpPhoto);
+    });
+}
+
+// scripts/sync-static.js writes the same srcset into photos.html
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { photoSrcset, setUpPhoto, PHOTO_GRID_SIZES };
+}

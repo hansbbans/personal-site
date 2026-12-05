@@ -1,35 +1,40 @@
 #!/bin/bash
 
-# Batch optimize all images for the photos page
-
-echo "🖼️ Optimizing photos..."
-
+# Makes the smaller copies of each photo that the gallery loads instead of
+# the full-size original:
+#
+#   small 400px, medium 800px, large 1200px   the grid picks one for the screen
+#   xlarge 2048px                             the enlarged view
+#
+# Copies that already exist are left alone; pass --all to remake every one.
+# After adding photos, also run `npm run sync` so photos.html lists them.
+set -euo pipefail
 cd "$(dirname "$0")"
 
-# Create directories
-mkdir -p images/optimized/{small,medium,large}
+remake=false
+[[ "${1:-}" == "--all" ]] && remake=true
 
-# Process each photo
+# name:longest edge:JPEG quality
+sizes=(small:400:70 medium:800:75 large:1200:80 xlarge:2048:78)
+
+made=0
 for img in images/*.jpg images/*.jpeg; do
-    if [[ -f "$img" ]]; then
-        filename=$(basename "$img")
-        echo "Processing $filename..."
-        
-        # Small: 400px max, quality 70
-        sips -Z 400 -s format jpeg -s formatOptions 70 "$img" --out "images/optimized/small/$filename" 2>/dev/null
-        
-        # Medium: 800px max, quality 75  
-        sips -Z 800 -s format jpeg -s formatOptions 75 "$img" --out "images/optimized/medium/$filename" 2>/dev/null
-        
-        # Large: 1200px max, quality 80
-        sips -Z 1200 -s format jpeg -s formatOptions 80 "$img" --out "images/optimized/large/$filename" 2>/dev/null
-    fi
+    [[ -f "$img" ]] || continue
+    filename=$(basename "$img")
+    for spec in "${sizes[@]}"; do
+        IFS=: read -r name edge quality <<< "$spec"
+        out="images/optimized/$name/$filename"
+        if [[ -f "$out" && "$remake" == false ]]; then continue; fi
+        mkdir -p "images/optimized/$name"
+        sips -Z "$edge" -s format jpeg -s formatOptions "$quality" "$img" --out "$out" >/dev/null
+        # Losslessly smaller, and the photo sharpens as it arrives instead of
+        # filling in from the top
+        if command -v jpegtran >/dev/null; then
+            jpegtran -copy all -optimize -progressive -outfile "$out.tmp" "$out" && mv "$out.tmp" "$out"
+        fi
+        made=$((made + 1))
+    done
 done
 
-echo "✅ Optimization complete!"
-echo ""
-echo "📊 Size comparison:"
-echo "Original total: $(du -ch images/photo_*.{jpg,jpeg} 2>/dev/null | tail -1 | cut -f1)"
-echo "Small total: $(du -ch images/optimized/small/* 2>/dev/null | tail -1 | cut -f1)"
-echo "Medium total: $(du -ch images/optimized/medium/* 2>/dev/null | tail -1 | cut -f1)"
-echo "Large total: $(du -ch images/optimized/large/* 2>/dev/null | tail -1 | cut -f1)"
+echo "Made $made files."
+du -sh images/optimized/*

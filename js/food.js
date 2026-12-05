@@ -1,5 +1,7 @@
-// Food Page Script with Hierarchical Categories
-// FOOD_CATEGORIES, SUBCATEGORY_EMOJI, and CATEGORY_MAPPING are loaded from food-categories.js
+// Food guide: city picker, cuisine filters, the list, the dot map and the
+// optional street map.
+// FOOD_CATEGORIES and getCategoryInfo come from food-categories.js,
+// HOME_CITY and sortCities from cities.js, DotMap from dotmap.js.
 
 // State
 let currentCity = 0;
@@ -9,60 +11,10 @@ let citiesData = [];
 let map;
 let markers = [];
 let mapVisible = false;
-
-// Get emoji for subcategory
-function getSubcategoryEmoji(subcategory) {
-    return SUBCATEGORY_EMOJI[subcategory] || "🍽️";
-}
-
-// Get emoji for main category
-function getMainCategoryEmoji(mainCategory) {
-    return FOOD_CATEGORIES[mainCategory]?.emoji || "🍽️";
-}
-
-// Get CSS class name for category (for color coding)
-function getCategoryClass(mainCategory) {
-    const categoryMap = {
-        "Asian": "asian",
-        "European": "european",
-        "American": "american",
-        "Mexican": "mexican",
-        "Mediterranean/Middle Eastern": "mediterranean",
-        "Cafes & Desserts": "cafes",
-        "Bars & Drinks": "bars"
-    };
-    return categoryMap[mainCategory] || "";
-}
-
-// Get category color for map pins
-function getCategoryColor(mainCategory) {
-    const colorMap = {
-        "Asian": "#C41E3A",
-        "European": "#1E3A5F",
-        "American": "#D2691E",
-        "Mexican": "#228B22",
-        "Mediterranean/Middle Eastern": "#008B8B",
-        "Cafes & Desserts": "#8B4513",
-        "Bars & Drinks": "#4B0082"
-    };
-    return colorMap[mainCategory] || "#0d9488";
-}
-
-// Create custom colored map pin SVG
-function createMapPin(color) {
-    const svg = `
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="36" height="36">
-            <path fill="${color}" d="M12 0C7.58 0 4 3.58 4 8c0 5.25 7 13 7 13s7-7.75 7-13c0-4.42-3.58-8-8-8z"/>
-            <circle cx="12" cy="8" r="3" fill="white"/>
-        </svg>
-    `;
-    return {
-        url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg),
-        scaledSize: new google.maps.Size(36, 36),
-        anchor: new google.maps.Point(18, 36),
-        labelOrigin: new google.maps.Point(18, 10)
-    };
-}
+let placeIndex = new Map(); // restaurant -> where it comes in its city's list
+let cityDots = new Map(); // restaurant -> its dot on the dot map
+let cityAway = new Set(); // restaurants too far from the city to be on its map
+let raisedDot = null; // the dot lifted above its neighbours, and where it belongs
 
 // Map legacy category to new hierarchical system
 function mapCategory(legacyCategory) {
@@ -70,38 +22,67 @@ function mapCategory(legacyCategory) {
     return getCategoryInfo(legacyCategory);
 }
 
+// The most specific honest name for what a place serves: "Peruvian" rather
+// than the "Other Asian" bucket it is filed under.
+function cuisineLabel(r) {
+    const legacy = (r.legacyCategory || r.category || '').trim();
+    if (legacy && legacy !== r.mainCategory && !FOOD_CATEGORIES[legacy]) return legacy;
+    if (r.subcategory && !r.subcategory.startsWith('Other ')) return r.subcategory;
+    return r.mainCategory || legacy;
+}
+
+// "254 S 2nd St, Brooklyn" from a full postal address
+function shortAddress(address) {
+    return String(address || '').split(',').slice(0, 2).map((part) => part.trim()).join(', ');
+}
+
+function mapsLinkFor(r) {
+    return r.address
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.name + ' ' + r.address)}`
+        : null;
+}
+
 // Initialize
 document.addEventListener('DOMContentLoaded', () => {
     loadRestaurantData();
     setupMapToggle();
+    setupListHover();
 });
 
-// Map toggle
+// Street map toggle
 function setupMapToggle() {
     const toggle = document.getElementById('mapToggle');
     const wrapper = document.getElementById('mapWrapper');
-    
+
     if (!toggle || !wrapper) {
         console.error('Map toggle elements not found');
         return;
     }
-    
+
     toggle.addEventListener('click', () => {
         mapVisible = !mapVisible;
         toggle.classList.toggle('active', mapVisible);
         wrapper.classList.toggle('visible', mapVisible);
-        toggle.innerHTML = mapVisible 
-            ? '<span>📍</span> Hide Map' 
-            : '<span>📍</span> Show Map';
-        
-        // Trigger map resize when shown
-        if (mapVisible && map) {
-            setTimeout(() => {
-                google.maps.event.trigger(map, 'resize');
-                const restaurants = getFilteredRestaurants();
-                updateMap(restaurants);
-            }, 100);
+        toggle.setAttribute('aria-expanded', mapVisible ? 'true' : 'false');
+        toggle.textContent = mapVisible ? 'Back to the dot map' : 'Show street map';
+        // The street map takes the dot map's place rather than stacking under it
+        toggle.closest('.food-map')?.classList.toggle('showing-streets', mapVisible);
+
+        if (!mapVisible) return;
+        if (!map) {
+            // Google's script is still on its way, or was blocked. initMap
+            // draws the map over this line if the script does arrive.
+            const box = document.getElementById('map');
+            if (box && !box.hasChildNodes()) {
+                box.innerHTML = '<p class="map-unavailable">The street map hasn&rsquo;t loaded. The dot map shows the same places.</p>';
+            }
+            return;
         }
+        // Trigger map resize when shown
+        setTimeout(() => {
+            google.maps.event.trigger(map, 'resize');
+            updateMap(getFilteredRestaurants());
+        }, 100);
     });
 }
 
@@ -111,44 +92,42 @@ async function loadRestaurantData() {
         const response = await fetch('data/food-data.json');
         const data = await response.json();
 
-        // Sort cities: NYC first (home base), then by restaurant count descending
         citiesData = sortCities(data.cities);
 
         renderCityTabs();
-        renderMainCategoryFilters();
-        showCity(0);
+        showCity(cityIndexFromUrl());
+        document.querySelector('.map-jump').hidden = false;
     } catch (error) {
         console.error('Error loading restaurant data:', error);
         document.getElementById('foodGrid').innerHTML =
-            '<p class="loading-message">Unable to load restaurants. Error: ' + error.message + '</p>';
+            '<p class="list-message">The list didn&rsquo;t load. Reload the page to try again.</p>';
+        // No list means nothing to map or download
+        document.querySelector('.food-map').hidden = true;
+    } finally {
+        // The list, or the reason there is none, takes the loading line's place
+        document.getElementById('foodLoading')?.remove();
     }
 }
 
-// Sort cities: NYC first, then by restaurant count descending
-function sortCities(cities) {
-    return cities.sort((a, b) => {
-        // NYC always first (home base)
-        if (a.name === 'NYC') return -1;
-        if (b.name === 'NYC') return 1;
-        
-        // Then sort by restaurant count descending
-        const countA = a.restaurants?.length || 0;
-        const countB = b.restaurants?.length || 0;
-        return countB - countA;
-    });
+// food.html?city=Tokyo opens on Tokyo
+function cityIndexFromUrl() {
+    const wanted = new URLSearchParams(window.location.search).get('city');
+    if (!wanted) return 0;
+    const index = citiesData.findIndex((city) => city.name.toLowerCase() === wanted.trim().toLowerCase());
+    return index === -1 ? 0 : index;
 }
 
 function parseRestaurantData(values) {
     if (!values || values.length < 2) return [];
-    
+
     const restaurants = [];
     for (let i = 1; i < values.length; i++) {
         const row = values[i];
         if (!row[0]) continue;
-        
+
         const legacyCategory = row[1] || '';
         const categoryInfo = mapCategory(legacyCategory);
-        
+
         restaurants.push({
             name: row[0] || '',
             category: legacyCategory,
@@ -170,48 +149,79 @@ function parseRestaurantData(values) {
 function renderCityTabs() {
     const container = document.querySelector('.city-tabs');
     container.innerHTML = citiesData.map((city, i) => {
-        const isHomeBase = city.name === 'NYC';
+        const isHomeBase = city.name === HOME_CITY;
         const recCount = city.restaurants?.length || 0;
         return `
-            <button class="city-tab ${i === 0 ? 'active' : ''} ${isHomeBase ? 'home-base' : ''}" data-city="${i}">
-                ${isHomeBase ? '🏠 ' : ''}${city.name}
+            <button class="city-tab ${i === 0 ? 'active' : ''} ${isHomeBase ? 'home-base' : ''}" data-city="${i}" aria-pressed="${i === 0}">
+                ${escapeHtml(city.name)}
                 <span class="city-count">${recCount}</span>
             </button>
         `;
     }).join('');
-    
+
     container.querySelectorAll('.city-tab').forEach(tab => {
         tab.addEventListener('click', () => {
             const index = parseInt(tab.dataset.city);
             showCity(index);
+            rememberCityInUrl();
         });
     });
 }
 
-// Render main category filters
+// Keep the address bar shareable without adding history entries
+function rememberCityInUrl() {
+    const city = citiesData[currentCity];
+    if (!city || !window.history.replaceState) return;
+    const url = new URL(window.location.href);
+    if (currentCity === 0) {
+        url.searchParams.delete('city');
+    } else {
+        url.searchParams.set('city', city.name);
+    }
+    window.history.replaceState(null, '', url);
+}
+
+// Render main category filters, with how many places each holds in this city
+// Below this many places a city gets no filter row
+const MIN_PLACES_TO_FILTER = 12;
+// Headings are only worth their space when they gather a few places each
+const MIN_AVERAGE_GROUP = 3;
+
 function renderMainCategoryFilters() {
     const container = document.getElementById('mainCategoryFilters');
-    
+    const places = citiesData[currentCity]?.restaurants || [];
+    const countIn = (cat) => places.filter(r => r.mainCategory === cat).length;
+
+    // Only offer the kinds of place this city has. A short list, or a list
+    // of one kind, is quicker to read than to filter.
+    const present = Object.keys(FOOD_CATEGORIES)
+        .map((cat) => ({ cat, count: countIn(cat) }))
+        .filter(({ count }) => count > 0);
+    container.hidden = present.length < 2 || places.length < MIN_PLACES_TO_FILTER;
+
     container.innerHTML = `
-        <button class="category-pill main-category-pill active" data-category="all">
-            <span class="category-emoji">🍽️</span> All
+        <button class="category-pill main-category-pill" data-category="all">
+            All <span class="count">${places.length}</span>
         </button>
-        ${Object.entries(FOOD_CATEGORIES).map(([cat, info]) => `
-            <button class="category-pill main-category-pill" data-category="${cat}">
-                <span class="category-emoji">${info.emoji}</span> ${cat}
-            </button>
-        `).join('')}
+        ${present.map(({ cat, count }) => `
+            <button class="category-pill main-category-pill" data-category="${escapeHtml(cat)}">
+                ${escapeHtml(cat)} <span class="count">${count}</span>
+            </button>`).join('')}
     `;
-    
-    container.querySelectorAll('.main-category-pill').forEach(pill => {
+
+    const pills = container.querySelectorAll('.main-category-pill');
+    const markActive = () => pills.forEach(p => {
+        const active = p.dataset.category === currentMainCategory;
+        p.classList.toggle('active', active);
+        p.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    markActive();
+
+    pills.forEach(pill => {
         pill.addEventListener('click', () => {
             currentMainCategory = pill.dataset.category;
             currentSubcategory = 'all'; // Reset subcategory when main changes
-            
-            container.querySelectorAll('.main-category-pill').forEach(p => 
-                p.classList.toggle('active', p.dataset.category === currentMainCategory)
-            );
-            
+            markActive();
             renderSubcategoryFilters();
             renderCards();
             if (mapVisible) {
@@ -221,40 +231,49 @@ function renderMainCategoryFilters() {
     });
 }
 
-// Render subcategory filters
+// Render subcategory filters: only the ones this city actually has
 function renderSubcategoryFilters() {
     const container = document.getElementById('subcategoryFilters');
-    
+
     if (currentMainCategory === 'all') {
         container.innerHTML = '';
         container.classList.add('hidden');
         return;
     }
-    
-    const subcategories = FOOD_CATEGORIES[currentMainCategory]?.subcategories || [];
-    const mainCatEmoji = FOOD_CATEGORIES[currentMainCategory]?.emoji || '🍽️';
-    
+
+    const inCategory = (citiesData[currentCity]?.restaurants || []).filter(r => r.mainCategory === currentMainCategory);
+    const known = FOOD_CATEGORIES[currentMainCategory]?.subcategories || [];
+    const present = known.filter(sub => inCategory.some(r => r.subcategory === sub));
+
+    if (present.length < 2) {
+        container.innerHTML = '';
+        container.classList.add('hidden');
+        return;
+    }
+
     container.innerHTML = `
-        <button class="category-pill subcategory-pill active" data-subcategory="all" data-parent="${currentMainCategory}">
-            <span class="category-emoji">${mainCatEmoji}</span> All ${currentMainCategory}
+        <button class="category-pill subcategory-pill active" data-subcategory="all" aria-pressed="true">
+            All ${escapeHtml(currentMainCategory)}
         </button>
-        ${subcategories.map(sub => `
-            <button class="category-pill subcategory-pill" data-subcategory="${sub}" data-parent="${currentMainCategory}">
-                <span class="category-emoji">${getSubcategoryEmoji(sub)}</span> ${sub}
+        ${present.map(sub => `
+            <button class="category-pill subcategory-pill" data-subcategory="${escapeHtml(sub)}" aria-pressed="false">
+                ${escapeHtml(sub)} <span class="count">${inCategory.filter(r => r.subcategory === sub).length}</span>
             </button>
         `).join('')}
     `;
-    
+
     container.classList.remove('hidden');
-    
-    container.querySelectorAll('.subcategory-pill').forEach(pill => {
+
+    const pills = container.querySelectorAll('.subcategory-pill');
+    pills.forEach(pill => {
         pill.addEventListener('click', () => {
             currentSubcategory = pill.dataset.subcategory;
-            
-            container.querySelectorAll('.subcategory-pill').forEach(p => 
-                p.classList.toggle('active', p.dataset.subcategory === currentSubcategory)
-            );
-            
+            pills.forEach(p => {
+                const active = p.dataset.subcategory === currentSubcategory;
+                p.classList.toggle('active', active);
+                p.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+
             renderCards();
             if (mapVisible) {
                 updateMap(getFilteredRestaurants());
@@ -267,17 +286,17 @@ function renderSubcategoryFilters() {
 function getFilteredRestaurants() {
     const cityData = citiesData[currentCity];
     if (!cityData) return [];
-    
+
     let filtered = cityData.restaurants;
-    
+
     if (currentMainCategory !== 'all') {
         filtered = filtered.filter(r => r.mainCategory === currentMainCategory);
     }
-    
+
     if (currentSubcategory !== 'all') {
         filtered = filtered.filter(r => r.subcategory === currentSubcategory);
     }
-    
+
     return filtered;
 }
 
@@ -286,18 +305,35 @@ function showCity(index) {
     currentCity = index;
     currentMainCategory = 'all';
     currentSubcategory = 'all';
+    const city = citiesData[index];
 
     // Update active tab
     document.querySelectorAll('.city-tab').forEach((tab, i) => {
         tab.classList.toggle('active', i === index);
+        tab.setAttribute('aria-pressed', i === index ? 'true' : 'false');
     });
 
-    // Reset category filter UI
-    document.querySelectorAll('.main-category-pill').forEach(pill => {
-        pill.classList.toggle('active', pill.dataset.category === 'all');
-    });
+    // On a phone the cities are one line that scrolls sideways; bring the
+    // chosen one into view when it starts outside
+    const tabRow = document.querySelector('.city-tabs');
+    const chosen = tabRow?.querySelector('.city-tab.active');
+    if (chosen) {
+        const row = tabRow.getBoundingClientRect();
+        const tab = chosen.getBoundingClientRect();
+        if (tab.left < row.left || tab.right > row.right) tabRow.scrollLeft += tab.left - row.left - 24;
+    }
 
+    // The question at the top of the page names the city
+    const heading = document.getElementById('cityHeading');
+    if (heading && city) heading.textContent = city.name;
+    const count = document.getElementById('cityCount');
+    if (count && city) count.textContent = city.restaurants.length;
+
+    placeIndex = new Map((city?.restaurants || []).map((place, i) => [place, i]));
+
+    renderMainCategoryFilters();
     renderSubcategoryFilters();
+    renderDotMap();
     renderCards();
 
     if (mapVisible) {
@@ -305,109 +341,246 @@ function showCity(index) {
     }
 }
 
-// Render cards - matches gear card structure exactly
+// The dot map always shows the whole city; filters fade what they exclude
+function renderDotMap() {
+    const container = document.getElementById('cityDotmap');
+    const note = document.getElementById('cityDotmapNote');
+    const city = citiesData[currentCity];
+    if (!container || !city) return;
+
+    const places = city.restaurants || [];
+    // Drawn at the size it is shown, so the scale bar's lettering stays legible
+    const size = Math.max(240, Math.round(container.clientWidth) || 480);
+    const drawn = DotMap.render(container, places, {
+        width: size,
+        height: size,
+        pad: Math.round(size * 0.075),
+        label: `Dot map of ${places.length} places in ${city.name}`
+    });
+    cityDots = drawn.dots;
+    cityAway = new Set(drawn.away.map(({ place }) => place));
+    raisedDot = null;
+
+    cityDots.forEach((dot, place) => {
+        const index = placeIndex.get(place);
+        dot.addEventListener('pointerenter', () => highlightPlace(index, true));
+        dot.addEventListener('pointerleave', () => highlightPlace(index, false));
+        dot.addEventListener('click', () => {
+            const row = rowFor(index);
+            if (!row) return;
+            highlightPlace(index, true);
+            row.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+            row.querySelector('a')?.focus({ preventScroll: true });
+        });
+    });
+
+    if (note) {
+        const sentences = [`Every dot is a place on the list, drawn where it sits in ${city.name}.`];
+        if (places.some(r => r.isHansFavorite)) sentences.push('Red dots are favorites.');
+        drawn.away.forEach(({ place, km }) => {
+            sentences.push(`${place.name} is about ${Math.round(km / 10) * 10} km away, so it is off this map.`);
+        });
+        note.textContent = sentences.join(' ');
+    }
+}
+
+function prefersReducedMotion() {
+    return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function rowFor(index) {
+    return document.querySelector(`.food-card[data-place="${index}"]`);
+}
+
+// Light up a place's dot and its row together. One place is lit at a time,
+// so a dot tapped on a phone stays lit until the next one.
+function highlightPlace(index, on, { raise = false } = {}) {
+    document.querySelectorAll('.food-card.is-active, .dotmap .dot.is-active')
+        .forEach((lit) => lit.classList.remove('is-active'));
+    // The last dot lifted goes back where it was, so favorites stay on top
+    if (raisedDot) {
+        raisedDot.dot.parentNode?.insertBefore(raisedDot.dot, raisedDot.next);
+        raisedDot = null;
+    }
+
+    const place = citiesData[currentCity]?.restaurants[index];
+    const dot = place && cityDots.get(place);
+    if (on) {
+        rowFor(index)?.classList.add('is-active');
+        dot?.classList.add('is-active');
+        // Dots overlap where a city is dense; the one asked about goes above
+        // the other dots, though still under the scale bar and north mark
+        const lastDot = raise && dot ? [...dot.parentNode.querySelectorAll('.dot')].pop() : null;
+        if (lastDot && lastDot !== dot) {
+            raisedDot = { dot, next: dot.nextSibling };
+            lastDot.after(dot);
+        }
+    }
+    const caption = document.getElementById('cityDotmapCaption');
+    if (caption) caption.textContent = on && place ? place.name : '';
+}
+
+// Pointing at (or tabbing to) a row lights up its dot
+function setupListHover() {
+    const grid = document.getElementById('foodGrid');
+    if (!grid) return;
+    const indexOf = (target) => {
+        const row = target instanceof Element ? target.closest('.food-card') : null;
+        return row ? Number(row.dataset.place) : null;
+    };
+    const handle = (on) => (event) => {
+        const index = indexOf(event.target);
+        if (index !== null) highlightPlace(index, on, { raise: true });
+    };
+    grid.addEventListener('pointerover', handle(true));
+    grid.addEventListener('pointerout', handle(false));
+    grid.addEventListener('focusin', handle(true));
+    grid.addEventListener('focusout', handle(false));
+}
+
+// Group rows under a heading: by cuisine family for the whole city, by
+// kind inside one family.
+function groupRestaurants(restaurants) {
+    // A place filed under this city but far outside it goes last, on its own
+    const away = restaurants.filter((r) => cityAway.has(r));
+    const near = restaurants.filter((r) => !cityAway.has(r));
+    const list = groupNearby(near);
+    if (away.length === 0) return list;
+    if (list.length === 1 && list[0].title === null) return [{ title: null, items: [...list[0].items, ...away] }];
+    return [...list, { title: 'Out of town', items: away }];
+}
+
+function groupNearby(restaurants) {
+    if (currentSubcategory !== 'all') return [{ title: null, items: restaurants }];
+
+    const keyOf = currentMainCategory === 'all'
+        ? (r) => r.mainCategory || 'Other'
+        : (r) => cuisineLabel(r);
+    const order = currentMainCategory === 'all' ? Object.keys(FOOD_CATEGORIES) : [];
+
+    // A handful of places under almost as many headings reads worse than one
+    // plain list with the cuisine beside each name
+    const kinds = new Set(restaurants.map(keyOf)).size;
+    if (currentMainCategory === 'all' && restaurants.length / kinds < MIN_AVERAGE_GROUP) {
+        const rank = (r) => { const i = order.indexOf(keyOf(r)); return i === -1 ? 99 : i; };
+        return [{ title: null, items: [...restaurants].sort((a, b) => rank(a) - rank(b)) }];
+    }
+
+    const groups = new Map();
+    restaurants.forEach((r) => {
+        const key = keyOf(r);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(r);
+    });
+
+    const titles = [...groups.keys()].sort((a, b) => {
+        const ia = order.indexOf(a);
+        const ib = order.indexOf(b);
+        if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        return groups.get(b).length - groups.get(a).length || a.localeCompare(b);
+    });
+    const list = titles.map((title) => ({ title, items: groups.get(title) }));
+
+    // Inside one category, places with no finer label than the category go
+    // last under "Other"; if that is all of them, the heading says nothing new
+    const rest = list.find((group) => group.title === currentMainCategory);
+    if (rest) {
+        rest.title = list.length > 1 ? 'Other' : null;
+        list.push(list.splice(list.indexOf(rest), 1)[0]);
+    }
+    return list;
+}
+
+// The cuisine is only worth showing when the heading or the filter doesn't already say it
+function cuisineBeside(r, groupTitle) {
+    const cuisine = cuisineLabel(r) || '';
+    const said = [groupTitle, currentMainCategory, currentSubcategory];
+    return said.includes(cuisine) ? '' : cuisine;
+}
+
+function renderRow(r, index, groupTitle) {
+    const mapsLink = mapsLinkFor(r);
+    const name = escapeHtml(r.name);
+
+    // Things worth knowing about a place, said in words
+    const highlights = [];
+    if (r.isHansFavorite) highlights.push('<span class="badge badge-favorite">A favorite</span>');
+    if (r.michelinStars) {
+        highlights.push(`<span class="badge badge-michelin">Michelin, ${r.michelinStars} star${r.michelinStars > 1 ? 's' : ''}</span>`);
+    } else if (r.michelinBibGourmand) {
+        highlights.push('<span class="badge badge-michelin">Michelin Bib Gourmand</span>');
+    }
+    if (r.onEaterList) highlights.push('<span class="badge badge-eater">Eater 38</span>');
+    if (r.onInfatuationList) highlights.push('<span class="badge badge-infatuation">The Infatuation</span>');
+
+    const dishes = r.dishes
+        ? `<p class="food-card-dishes">${r.dishes.split(',').map(d => escapeHtml(d.trim())).join(', ')}</p>`
+        : '';
+    const details = [
+        r.address ? `<span class="food-card-address">${escapeHtml(shortAddress(r.address))}</span>` : '',
+        ...highlights
+    ].filter(Boolean).join('');
+
+    return `
+        <li class="food-card ${r.isHansFavorite ? 'is-favorite' : ''}"
+            data-place="${index}"
+            data-category="${escapeHtml(r.mainCategory || r.category || 'general')}"
+            data-subcategory="${escapeHtml(r.subcategory || '')}"
+            data-rating="${r.googleRating || 0}">
+            <div class="food-card-body">
+                <h3 class="food-card-name">${mapsLink
+                    ? `<a href="${escapeHtml(mapsLink)}" target="_blank" rel="noopener">${name}</a>`
+                    : name}</h3>
+                ${dishes}
+                ${details ? `<p class="food-card-meta">${details}</p>` : ''}
+            </div>
+            <p class="food-card-category">${escapeHtml(cuisineBeside(r, groupTitle))}</p>
+            <p class="food-card-rating">${r.googleRating ? r.googleRating.toFixed(1) : ''}</p>
+        </li>`;
+}
+
+// Render the list
 function renderCards() {
     const grid = document.getElementById('foodGrid');
-    const restaurants = getFilteredRestaurants();
     const stats = document.getElementById('foodStats');
     const cityData = citiesData[currentCity];
-    const total = cityData?.restaurants.length || 0;
-    
-    // Update stats
-    let statsText = '';
-    if (currentMainCategory === 'all') {
-        statsText = `${total} spots in ${cityData?.name}`;
-    } else if (currentSubcategory === 'all') {
-        statsText = `${restaurants.length} of ${total} spots (${currentMainCategory})`;
-    } else {
-        statsText = `${restaurants.length} of ${total} spots (${currentMainCategory} › ${currentSubcategory})`;
+    const all = cityData?.restaurants || [];
+    const restaurants = getFilteredRestaurants();
+    const total = all.length;
+    const hasRatings = restaurants.some(r => r.googleRating);
+
+    // One line under the filters: what the filter kept, and what the number means
+    const sentences = [];
+    if (currentMainCategory !== 'all') {
+        const kind = currentSubcategory === 'all' ? currentMainCategory : `${currentMainCategory}, ${currentSubcategory}`;
+        sentences.push(`${restaurants.length} of ${total} places: ${kind}.`);
     }
-    stats.textContent = statsText;
-    
+    if (hasRatings) sentences.push('The number on the right is the Google rating.');
+    stats.textContent = sentences.join(' ');
+    stats.hidden = sentences.length === 0;
+
+    // Fade the dots the filter leaves out
+    const shown = new Set(restaurants);
+    cityDots.forEach((dot, place) => dot.classList.toggle('is-dim', !shown.has(place)));
+
     if (restaurants.length === 0) {
-        grid.innerHTML = `
-            <div class="food-empty">
-                <div class="food-empty-icon">🍽️</div>
-                <div class="food-empty-text">No restaurants in this category yet</div>
-            </div>
-        `;
+        grid.innerHTML = '<p class="food-empty">Nothing in this category here yet.</p>';
         return;
     }
-    
-    grid.innerHTML = restaurants.map((r, index) => {
-        // Add personality features for food cards
-        const isHighRated = r.googleRating && r.googleRating >= 4.5;
-        const isStandout = r.isHansFavorite || r.onEaterList || r.onInfatuationList || isHighRated;
-        const personalityClass = isStandout ? 'standout' : '';
-        const interactiveClass = r.address ? 'card-interactive' : '';
-        
-        // Get category CSS class for color coding
-        const categoryClass = getCategoryClass(r.mainCategory);
-        
-        // Build Google Maps link from address
-        const mapsLink = r.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.name + ' ' + r.address)}` : null;
-        
-        // Build personality badge (like gear cards)
-        let personalityBadge = '';
-        if (r.isHansFavorite) {
-            personalityBadge = '<div class="personality-badge badge-favorite">❤️</div>';
-        } else if (r.onEaterList) {
-            personalityBadge = '<div class="personality-badge badge-eater">🏆</div>';
-        } else if (r.onInfatuationList) {
-            personalityBadge = '<div class="personality-badge badge-infatuation">🔥</div>';
-        } else if (isHighRated) {
-            personalityBadge = '<div class="personality-badge badge-high-rated">⭐</div>';
-        }
-        
-        // Build category badge (like gear-card-category)
-        let categoryBadge = '';
-        if (r.mainCategory && r.subcategory) {
-            categoryBadge = `<span class="food-card-category">${getMainCategoryEmoji(r.mainCategory)} ${escapeHtml(r.mainCategory)} › ${getSubcategoryEmoji(r.subcategory)} ${escapeHtml(r.subcategory)}</span>`;
-        } else if (r.category) {
-            categoryBadge = `<span class="food-card-category">${getSubcategoryEmoji(r.category)} ${escapeHtml(r.category)}</span>`;
-        }
-        
-        // Build all highlights badges (not just one)
-        const highlights = [];
-        if (r.isHansFavorite) highlights.push('<span class="badge badge-favorite">⭐ Hans Fave</span>');
-        if (r.onEaterList) highlights.push('<span class="badge badge-eater">🏆 Eater 38</span>');
-        if (r.onInfatuationList) highlights.push('<span class="badge badge-infatuation">🔥 Infatuation</span>');
-        if (r.michelinStars) {
-            highlights.push(`<span class="badge badge-michelin">🍽️ ${r.michelinStars} Michelin star${r.michelinStars > 1 ? 's' : ''}</span>`);
-        } else if (r.michelinBibGourmand) {
-            highlights.push('<span class="badge badge-michelin">🍽️ Bib Gourmand</span>');
-        }
-        if (r.googleRating && r.googleRating >= 4.0) highlights.push(`<span class="badge badge-high-rated">⭐ ${r.googleRating.toFixed(1)}</span>`);
-        
-        const highlightsHtml = highlights.length > 0 ? `<div class="food-card-highlights">${highlights.join('')}</div>` : '';
-        
-        // Build notable dishes section
-        const dishesHtml = r.dishes ? `<div class="food-card-dishes"><span class="dishes-label">Notable:</span> ${r.dishes.split(',').map(d => escapeHtml(d.trim())).join(', ')}</div>` : '';
-        
-        return `
-        <div class="food-card ${personalityClass} ${interactiveClass} ${categoryClass ? 'category-' + categoryClass : ''}" 
-             data-category="${escapeHtml(r.mainCategory || r.category || 'general')}"
-             data-subcategory="${escapeHtml(r.subcategory || '')}"
-             data-rating="${r.googleRating || 0}"
-             title="${mapsLink ? 'Click to view on Google Maps' : ''}">
-            ${personalityBadge}
-            <div class="food-card-body">
-                <h3 class="food-card-name">
-                    ${mapsLink 
-                        ? `<a href="${escapeHtml(mapsLink)}" target="_blank" rel="noopener">${escapeHtml(r.name)}</a>`
-                        : escapeHtml(r.name)
-                    }
-                </h3>
-                <div class="food-card-meta">
-                    ${categoryBadge}
-                    ${highlightsHtml}
-                </div>
-                ${dishesHtml}
-                ${mapsLink ? '<div class="card-tooltip">Click to view on Google Maps</div>' : ''}
-            </div>
-        </div>
-        `;
-    }).join('');
+
+    const groups = groupRestaurants(restaurants);
+    // Columns nothing would fill give their width back to the names
+    grid.classList.toggle('no-rating', !hasRatings);
+    grid.classList.toggle('no-cuisine', !groups.some(({ title, items }) => items.some((r) => cuisineBeside(r, title))));
+
+    grid.innerHTML = groups.map(({ title, items }) => `
+        <section class="food-group">
+            ${title ? `<h2 class="food-group-title">${escapeHtml(title)} <span class="count">${items.length}</span></h2>` : ''}
+            <ul class="food-rows">
+                ${items.map((r) => renderRow(r, placeIndex.get(r), title)).join('')}
+            </ul>
+        </section>
+    `).join('');
 }
 
 // Restaurant data is text; escape it before it goes into HTML strings
@@ -431,6 +604,73 @@ const CITY_CENTERS = {
 };
 const DEFAULT_CITY_CENTER = CITY_CENTERS.NYC;
 
+// The street map drawn in the site's two inks, on paper or on blueprint
+const MAP_THEMES = {
+    light: {
+        blue: '#2336d8',
+        red: '#cc3216',
+        paper: '#fcfcfa',
+        styles: [
+            { elementType: 'geometry', stylers: [{ color: '#f3f4fb' }] },
+            { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
+            { elementType: 'labels.text.fill', stylers: [{ color: '#566096' }] },
+            { elementType: 'labels.text.stroke', stylers: [{ color: '#fcfcfa' }] },
+            { featureType: 'poi', stylers: [{ visibility: 'off' }] },
+            { featureType: 'transit', stylers: [{ visibility: 'off' }] },
+            { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
+            { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#d3d8f4' }] },
+            { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#dfe3f8' }] },
+            { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#c5cdf6' }] },
+            { featureType: 'landscape.natural', elementType: 'geometry', stylers: [{ color: '#eceefa' }] },
+            { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#b6bfee' }] }
+        ]
+    },
+    dark: {
+        blue: '#aab7ff',
+        red: '#ff806a',
+        paper: '#0d1344',
+        styles: [
+            { elementType: 'geometry', stylers: [{ color: '#121a58' }] },
+            { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
+            { elementType: 'labels.text.fill', stylers: [{ color: '#a2aadc' }] },
+            { elementType: 'labels.text.stroke', stylers: [{ color: '#0d1344' }] },
+            { featureType: 'poi', stylers: [{ visibility: 'off' }] },
+            { featureType: 'transit', stylers: [{ visibility: 'off' }] },
+            { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#1e2876' }] },
+            { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#2a3484' }] },
+            { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#2a3690' }] },
+            { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#080d33' }] },
+            { featureType: 'landscape.natural', elementType: 'geometry', stylers: [{ color: '#141d5e' }] },
+            { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#3a46a0' }] }
+        ]
+    }
+};
+
+function mapTheme() {
+    return MAP_THEMES[document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'];
+}
+
+// Redraw the street map when the reader switches between light and dark
+new MutationObserver(() => {
+    if (!map) return;
+    map.setOptions({ styles: mapTheme().styles });
+    if (mapVisible) updateMap(getFilteredRestaurants());
+}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+// Map marker: a dot, like the ones on the dot map
+function createMapDot(color) {
+    const svg = `
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20">
+            <circle cx="10" cy="10" r="7" fill="${color}" stroke="${mapTheme().paper}" stroke-width="2"/>
+        </svg>
+    `;
+    return {
+        url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg),
+        scaledSize: new google.maps.Size(20, 20),
+        anchor: new google.maps.Point(10, 10)
+    };
+}
+
 // Known center for the city, else the average of its restaurants' coordinates
 function getCityCenter(city) {
     if (!city) return DEFAULT_CITY_CENTER;
@@ -449,113 +689,77 @@ function initMap() {
         console.error('Map container not found');
         return;
     }
-    
+
     const center = getCityCenter(citiesData[currentCity]);
-    
+
     try {
+        // Clears the line shown when the map was asked for before it loaded
+        mapElement.textContent = '';
         map = new google.maps.Map(mapElement, {
             zoom: 12,
             center: center,
-            styles: [
-                { featureType: 'poi', elementType: 'labels', stylers: [{ visibility: 'off' }] }
-            ]
+            styles: mapTheme().styles,
+            mapTypeControl: false,
+            streetViewControl: false,
+            fullscreenControl: false
         });
     } catch (error) {
         console.error('Failed to initialize map:', error);
-        mapElement.innerHTML = '<p style="padding: 2rem; text-align: center; color: var(--text-muted);">Map unavailable</p>';
+        mapElement.innerHTML = '<p class="map-unavailable">Map unavailable</p>';
+        return;
     }
+    // Already asked for: draw the places now rather than at the next filter
+    if (mapVisible) updateMap(getFilteredRestaurants());
 }
 
 function updateMap(restaurants) {
     if (!map) return;
-    
+
     // Clear markers
     markers.forEach(m => m.setMap(null));
     markers = [];
-    
-    // Remove existing legend
-    const existingLegend = document.querySelector('.map-legend');
-    if (existingLegend) {
-        existingLegend.remove();
-    }
-    
+
     const valid = restaurants.filter(r => r.lat && r.lng);
-    
+
     if (valid.length === 0) {
         map.setCenter(getCityCenter(citiesData[currentCity]));
         map.setZoom(12);
         return;
     }
-    
+
     const bounds = new google.maps.LatLngBounds();
-    const categoriesInUse = new Set();
-    
+
     valid.forEach(r => {
         const position = { lat: r.lat, lng: r.lng };
-        const pinColor = getCategoryColor(r.mainCategory);
-        categoriesInUse.add(r.mainCategory);
-        
+
         const marker = new google.maps.Marker({
             position,
             map,
             title: r.name,
-            animation: google.maps.Animation.DROP,
-            icon: createMapPin(pinColor)
+            icon: createMapDot(r.isHansFavorite ? mapTheme().red : mapTheme().blue)
         });
-        
-        const categoryDisplay = r.subcategory || r.category || '';
-        const categoryColor = getCategoryColor(r.mainCategory);
-        
+
+        const cuisine = cuisineLabel(r);
         const infoWindow = new google.maps.InfoWindow({
             content: `
-                <div style="padding: 8px; max-width: 220px; font-family: system-ui, -apple-system, sans-serif;">
-                    <h3 style="margin: 0 0 4px; font-size: 15px; font-weight: 600; color: #333;">${escapeHtml(r.name)}</h3>
-                    ${categoryDisplay ? `<p style="margin: 0 0 4px; font-size: 12px; color: ${categoryColor}; font-weight: 500;">${getSubcategoryEmoji(categoryDisplay)} ${escapeHtml(categoryDisplay)}</p>` : ''}
-                    ${r.mainCategory ? `<p style="margin: 0 0 4px; font-size: 11px; color: #888;">${getMainCategoryEmoji(r.mainCategory)} ${escapeHtml(r.mainCategory)}</p>` : ''}
-                    <p style="margin: 0; font-size: 13px; color: #666;">${escapeHtml(r.address)}</p>
+                <div style="padding: 4px 2px; max-width: 220px; font-family: 'Libre Franklin', system-ui, sans-serif; color: #141c52;">
+                    <h3 style="margin: 0 0 2px; font-size: 15px; font-weight: 600;">${escapeHtml(r.name)}</h3>
+                    ${cuisine ? `<p style="margin: 0 0 4px; font-size: 13px; color: #566096;">${escapeHtml(cuisine)}</p>` : ''}
+                    <p style="margin: 0; font-size: 13px;">${escapeHtml(r.address)}</p>
                 </div>
             `
         });
-        
+
         marker.addListener('click', () => {
             markers.forEach(m => m.infoWindow?.close());
             infoWindow.open(map, marker);
         });
-        
+
         marker.infoWindow = infoWindow;
         markers.push(marker);
         bounds.extend(position);
     });
-    
-    // Add category legend
-    const mapWrapper = document.getElementById('mapWrapper');
-    if (mapWrapper && categoriesInUse.size > 0) {
-        const legend = document.createElement('div');
-        legend.className = 'map-legend';
-        
-        const categoryOrder = ["Asian", "European", "American", "Mexican", "Mediterranean/Middle Eastern", "Cafes & Desserts", "Bars & Drinks"];
-        const categoryClassMap = {
-            "Asian": "asian",
-            "European": "european",
-            "American": "american",
-            "Mexican": "mexican",
-            "Mediterranean/Middle Eastern": "mediterranean",
-            "Cafes & Desserts": "cafes",
-            "Bars & Drinks": "bars"
-        };
-        
-        legend.innerHTML = Array.from(categoriesInUse)
-            .sort((a, b) => categoryOrder.indexOf(a) - categoryOrder.indexOf(b))
-            .map(cat => `
-                <div class="map-legend-item">
-                    <div class="map-legend-pin ${categoryClassMap[cat]}"></div>
-                    <span>${FOOD_CATEGORIES[cat]?.emoji || '🍽️'} ${cat}</span>
-                </div>
-            `).join('');
-        
-        mapWrapper.appendChild(legend);
-    }
-    
+
     if (valid.length === 1) {
         map.setCenter(bounds.getCenter());
         map.setZoom(15);
@@ -568,23 +772,23 @@ function updateMap(restaurants) {
 }
 
 // ============================================
-// CSV DOWNLOAD & GOOGLE MAPS EXPORT
+// CSV DOWNLOAD
 // ============================================
 
 // Download restaurants as CSV
 function downloadCSV() {
-    const allRestaurants = citiesData.flatMap(city => 
+    const allRestaurants = citiesData.flatMap(city =>
         city.restaurants.map(r => ({ ...r, city: city.name }))
     );
-    
+
     const headers = ['Name', 'City', 'Category', 'Subcategory', 'Address', 'Latitude', 'Longitude', 'Yelp Rating', 'Google Rating', 'Date Visited', 'Badges'];
-    
+
     const rows = allRestaurants.map(r => {
         const badges = [];
         if (r.isHansFavorite) badges.push('Hans Favorite');
         if (r.onEaterList) badges.push('Eater 38');
         if (r.onInfatuationList) badges.push('Infatuation');
-        
+
         return [
             `"${r.name}"`,
             r.city,
@@ -599,7 +803,7 @@ function downloadCSV() {
             `"${badges.join(', ')}"`
         ].join(',');
     });
-    
+
     const csv = [headers.join(','), ...rows].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
@@ -608,38 +812,11 @@ function downloadCSV() {
     link.click();
 }
 
-// Save all restaurants to Google Maps
-function saveToGoogleMaps() {
-    const allRestaurants = citiesData.flatMap(city => 
-        city.restaurants.filter(r => r.lat && r.lng).map(r => ({ ...r, city: city.name }))
-    );
-    
-    if (allRestaurants.length === 0) {
-        alert('No restaurants with location data available');
-        return;
-    }
-    
-    const baseUrl = 'https://www.google.com/maps/search/?api=1&query=';
-    const first = allRestaurants[0];
-    const url = `${baseUrl}${encodeURIComponent(first.name + ' ' + first.city)}`;
-    const count = allRestaurants.length;
-    const message = `Opening Google Maps with "${first.name}" (${count} total restaurants).\n\nTo save all locations:\n1. Click the location on the map\n2. Tap "Save" and create a new list\n3. Search for and add each restaurant from this guide`;
-    
-    if (confirm(message)) {
-        window.open(url, '_blank');
-    }
-}
-
 // Initialize action buttons
 document.addEventListener('DOMContentLoaded', () => {
     const downloadBtn = document.getElementById('downloadCSV');
-    const saveMapsBtn = document.getElementById('saveToMaps');
-    
+
     if (downloadBtn) {
         downloadBtn.addEventListener('click', downloadCSV);
-    }
-    
-    if (saveMapsBtn) {
-        saveMapsBtn.addEventListener('click', saveToGoogleMaps);
     }
 });

@@ -3,14 +3,16 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Hans Cho's personal site — food guides, photography, gear, book recommendations, and more.">
+    <meta name="description" content="Hans Cho's personal site: where to eat, what to carry, what to read, and photos from along the way.">
     <meta property="og:title" content="Hans Cho">
-    <meta property="og:description" content="Hans Cho's personal site — food guides, photography, gear, book recommendations, and more.">
+    <meta property="og:description" content="Hans Cho's personal site: where to eat, what to carry, what to read, and photos from along the way.">
     <meta property="og:type" content="website">
     <meta property="og:image" content="https://hanscho.com/images/optimized/large/R0002049.jpg">
     <meta property="og:image:alt" content="Eiffel Tower viewed from the Seine under cloudy skies">
+    <meta name="theme-color" content="#fcfcfa" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0d1344" media="(prefers-color-scheme: dark)">
     <title>Hans Cho</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏠</text></svg>">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <script data-theme-init>(function () {
         try {
             var stored = localStorage.getItem('theme-preference');
@@ -20,152 +22,134 @@
             }
         } catch (e) {}
     })();</script>
-    <link rel="stylesheet" href="css/style.css">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,400;7..72,500;7..72,600&display=swap" rel="stylesheet">
+    <link rel="preload" href="fonts/besley-italic-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/besley-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/libre-franklin-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="css/style.css?v=20261205">
 </head>
 <body>
-    <nav class="navbar">
-        <div class="container">
-            <a href="index.html" class="nav-brand">Hans</a>
-            <ul class="nav-menu">
-                <li><a href="index.html" class="active">🏠 Home</a></li>
-                <li><a href="about.html">👤 About</a></li>
-                <li><a href="gear.html">🎒 Gear</a></li>
-                <li><a href="food.html">🍜 Food</a></li>
-                <li><a href="photos.html">📷 Photos</a></li>
-                <li><a href="books.html">📚 Books</a></li>
-                <li><a href="now.html">⏰ Now</a></li>
-            </ul>
-            <button class="theme-toggle" id="theme-toggle" aria-label="Toggle dark mode">
-                <span class="sun-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" role="img" focusable="false">
-                        <circle cx="12" cy="12" r="4"></circle>
-                        <path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"></path>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <nav class="navbar" aria-label="Main">
+        <div class="wrap">
+            <div class="navbar-inner">
+                <a href="index.html" class="nav-brand">Hans Cho</a>
+                <ul class="nav-menu" id="nav-menu">
+                    <li class="nav-home"><a href="index.html" class="active" aria-current="page">Home</a></li>
+                    <li><a href="food.html">Food</a></li>
+                    <li><a href="gear.html">Gear</a></li>
+                    <li><a href="books.html">Books</a></li>
+                    <li><a href="photos.html">Photos</a></li>
+                    <li><a href="now.html">Now</a></li>
+                    <li><a href="about.html">About</a></li>
+                </ul>
+                <button class="theme-toggle" id="theme-toggle" aria-label="Toggle dark mode">
+                    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                        <circle cx="10" cy="10" r="8.25" fill="none" stroke="currentColor" stroke-width="1.5"></circle>
+                        <path d="M10 1.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor"></path>
                     </svg>
-                </span>
-                <span class="moon-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" role="img" focusable="false">
-                        <path d="M20.35 15.4A8.5 8.5 0 1 1 8.6 3.65a7 7 0 1 0 11.75 11.75z"></path>
-                    </svg>
-                </span>
-            </button>
-            <button class="mobile-menu-toggle" aria-label="Toggle menu">
-                <span></span>
-                <span></span>
-                <span></span>
-            </button>
+                </button>
+                <button class="mobile-menu-toggle" aria-controls="nav-menu">
+                    <span class="when-closed">Menu</span><span class="when-open">Close</span>
+                </button>
+            </div>
         </div>
     </nav>
 
-    <main>
-        <section class="hero-section">
-            <div class="container">
-                <div class="hero-intro">
-                    <h1 class="hero-title">Hans Cho builds iOS apps and digital products</h1>
-                    <p class="hero-subtitle">Dad to a 4-year-old. Based in NYC. Learning in public.</p>
-                    <div class="hero-cta">
-                        <a href="food.html" class="cta-btn cta-primary">🍜 Explore Food Guide</a>
-                        <a href="about.html#about" class="cta-btn cta-secondary">More about me →</a>
-                    </div>
-                </div>
+    <main class="wrap" id="main">
+        <header class="home-intro">
+            <h1>I&rsquo;m Hans Cho. I build iOS apps and digital products in New&nbsp;York, and I&rsquo;m dad to a 4-year-old.</h1>
+            <p>I&rsquo;m learning in public. Friends keep asking me the same few questions, so I keep the answers here.</p>
+        </header>
 
-                <!-- What I'm Building Section -->
-                <div class="building-section">
-                    <h2 class="section-label">What I'm Building</h2>
-                    <div class="projects-grid">
-                        <div class="project-card">
-                            <div class="project-header">
-                                <h3>iOS Development</h3>
-                                <span class="phase-badge">Phase 1</span>
-                            </div>
-                            <p class="project-desc">Learning Swift & SwiftUI, building my first apps</p>
-                            <div class="progress-bar">
-                                <div class="progress-fill" style="width: 25%"></div>
-                            </div>
-                            <span class="progress-label">25% • Just getting started</span>
-                        </div>
-
-                        <div class="project-card">
-                            <div class="project-header">
-                                <h3>Personal Site</h3>
-                                <span class="phase-badge phase-active">Active</span>
-                            </div>
-                            <p class="project-desc">Redesigning this site, making it more me</p>
-                            <div class="progress-bar">
-                                <div class="progress-fill" style="width: 60%"></div>
-                            </div>
-                            <span class="progress-label">60% • Ongoing</span>
-                        </div>
-
-                        <div class="project-card">
-                            <div class="project-header">
-                                <h3>Build Log</h3>
-                                <span class="phase-badge">Soon</span>
-                            </div>
-                            <p class="project-desc">Public learning journal for projects & experiments</p>
-                            <div class="progress-bar">
-                                <div class="progress-fill" style="width: 5%"></div>
-                            </div>
-                            <span class="progress-label">5% • Planning</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Quick Links Grid -->
-                <div class="quick-links">
-                    <h2 class="section-label">Explore</h2>
-                    <div class="links-grid">
-                        <a href="gear.html" class="link-card">
-                            <h3>Gear</h3>
-                            <p>Products I use daily</p>
-                        </a>
-
-                        <a href="food.html" class="link-card">
-                            <h3>Food</h3>
-                            <p>Restaurant guides</p>
-                        </a>
-
-                        <a href="photos.html" class="link-card">
-                            <h3>Photos</h3>
-                            <p>Travel & moments</p>
-                        </a>
-
-                        <a href="books.html" class="link-card">
-                            <h3>Books</h3>
-                            <p>Reading list</p>
-                        </a>
-                    </div>
-                </div>
-            </div>
-        </section>
+        <ul class="questions">
+            <li class="qa">
+                <h2 class="question"><a href="food.html" id="foodQuestion">Where should I eat in <span class="city-line"><span class="marked" id="foodQuestionCity">NYC</span>?</span></a></h2>
+                <p class="answer"><span id="foodCount">128 places in 12 cities</span>, and I&rsquo;ve been to every one. Each dot below is a place, drawn where it sits in its city.</p>
+                <ul class="city-multiples answer answer-wide" id="cityMultiples">
+                    <li><a class="city-multiple" href="food.html?city=NYC"><div></div><b>NYC</b><span> 41</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Paris"><div></div><b>Paris</b><span> 12</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Tokyo"><div></div><b>Tokyo</b><span> 11</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Los%20Angeles"><div></div><b>Los Angeles</b><span> 10</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=London"><div></div><b>London</b><span> 9</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Mexico%20City"><div></div><b>Mexico City</b><span> 9</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Portland"><div></div><b>Portland</b><span> 8</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Miami"><div></div><b>Miami</b><span> 7</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=San%20Francisco"><div></div><b>San Francisco</b><span> 7</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=New%20Orleans"><div></div><b>New Orleans</b><span> 7</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Kyoto"><div></div><b>Kyoto</b><span> 4</span></a></li>
+                    <li><a class="city-multiple" href="food.html?city=Toronto"><div></div><b>Toronto</b><span> 3</span></a></li>
+                </ul>
+            </li>
+            <li class="qa">
+                <h2 class="question"><a href="gear.html">What backpack should I get?</a></h2>
+                <p class="answer">The Evergoods CTB 20 or the Aer City Pack Pro. I&rsquo;ve bought almost every backpack of the last five years, and those two are the closest to perfect.</p>
+            </li>
+            <li class="qa">
+                <h2 class="question"><a href="books.html">What should I read next?</a></h2>
+                <p class="answer">Mostly novels, with some non-fiction, business and theology. These are the ones that stuck.</p>
+            </li>
+            <li class="qa">
+                <h2 class="question"><a href="photos.html">Where was that taken?</a></h2>
+                <p class="answer">Kyoto, Zion, Paris, Big Sur, and home in New York. The place is written under each photo, wherever I know it.</p>
+                <ul class="photo-strip answer answer-wide">
+                    <li>
+                        <figure>
+                            <a href="photos.html"><img src="images/optimized/small/photo_1769612772957_10.jpeg" srcset="images/optimized/small/photo_1769612772957_10.jpeg 300w, images/optimized/medium/photo_1769612772957_10.jpeg 600w" sizes="(max-width: 820px) 32vw, 12.5rem" alt="Pathway through a towering bamboo forest" width="300" height="400" loading="lazy" decoding="async"></a>
+                            <figcaption>Arashiyama, Kyoto</figcaption>
+                        </figure>
+                    </li>
+                    <li>
+                        <figure>
+                            <a href="photos.html"><img src="images/optimized/small/photo_1769611706177_4.jpg" srcset="images/optimized/small/photo_1769611706177_4.jpg 400w, images/optimized/medium/photo_1769611706177_4.jpg 800w" sizes="(max-width: 820px) 54vw, 20rem" alt="Manhattan Bridge with the downtown NYC skyline beyond" width="400" height="300" loading="lazy" decoding="async"></a>
+                            <figcaption>Manhattan Bridge, NYC</figcaption>
+                        </figure>
+                    </li>
+                    <li>
+                        <figure>
+                            <a href="photos.html"><img src="images/optimized/small/R0002049.jpg" srcset="images/optimized/small/R0002049.jpg 266w, images/optimized/medium/R0002049.jpg 533w" sizes="(max-width: 820px) 32vw, 12.5rem" alt="Full view of the Eiffel Tower from the Seine under cloudy skies" width="266" height="400" loading="lazy" decoding="async"></a>
+                            <figcaption>Paris</figcaption>
+                        </figure>
+                    </li>
+                    <li>
+                        <figure>
+                            <a href="photos.html"><img src="images/optimized/small/photo_1769611722430_8.jpg" srcset="images/optimized/small/photo_1769611722430_8.jpg 400w, images/optimized/medium/photo_1769611722430_8.jpg 800w" sizes="(max-width: 820px) 54vw, 20rem" alt="Narrow river canyon with towering sandstone walls" width="400" height="300" loading="lazy" decoding="async"></a>
+                            <figcaption>The Narrows, Zion</figcaption>
+                        </figure>
+                    </li>
+                    <li>
+                        <figure>
+                            <a href="photos.html"><img src="images/optimized/small/photo_1769612784152_14.jpeg" srcset="images/optimized/small/photo_1769612784152_14.jpeg 400w, images/optimized/medium/photo_1769612784152_14.jpeg 800w" sizes="(max-width: 820px) 54vw, 20rem" alt="Keyhole rock arch on a sandy beach with waves" width="400" height="300" loading="lazy" decoding="async"></a>
+                            <figcaption>Pfeiffer Beach, Big Sur</figcaption>
+                        </figure>
+                    </li>
+                </ul>
+            </li>
+            <li class="qa">
+                <h2 class="question"><a href="now.html">What are you up to?</a></h2>
+                <p class="answer">Learning Swift and SwiftUI, building my first iOS app, and redesigning this site.</p>
+            </li>
+            <li class="qa">
+                <h2 class="question"><a href="about.html">Who are you, anyway?</a></h2>
+                <p class="answer">I work in tech, live in Brooklyn, and have probably spent too much time researching backpacks and restaurants.</p>
+            </li>
+        </ul>
     </main>
 
     <footer class="footer">
-        <div class="container">
-            <div class="footer-content">
-                <nav class="footer-nav" aria-label="Footer">
-                    <a href="index.html#top">Home</a>
-                    <a href="about.html#top">About</a>
-                    <a href="gear.html#top">Gear</a>
-                    <a href="food.html#top">Food</a>
-                    <a href="photos.html#top">Photos</a>
-                    <a href="books.html#top">Books</a>
-                    <a href="now.html#top">Now</a>
-                </nav>
-                <div class="footer-divider" aria-hidden="true"></div>
-                <div class="social-links">
-                    <a href="mailto:hans.cho@gmail.com" aria-label="Email">Email</a>
-                </div>
-                <p>&copy; <span class="js-year"></span> Hans Cho. Built with curiosity.</p>
+        <div class="wrap">
+            <div class="footer-inner">
+                <p>Hans Cho, New York. <a href="mailto:hans.cho@gmail.com">hans.cho@gmail.com</a></p>
+                <p>Set in Besley and Libre Franklin.</p>
+                <p>&copy; <span class="js-year"></span></p>
             </div>
         </div>
     </footer>
 
-    <script src="js/navigation.js"></script>
-    <script src="js/theme.js"></script>
-    <script src="js/animations.js"></script>
+    <script src="js/navigation.js?v=20261205"></script>
+    <script src="js/theme.js?v=20261205"></script>
+    <script src="js/cities.js?v=20261205"></script>
+    <script src="js/dotmap.js?v=20261205"></script>
+    <script src="js/home.js?v=20261205"></script>
     <!-- Cloudflare Web Analytics -->
     <script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "fede3c0d4b03486c98392098d02e566b"}'></script>
 </body>
