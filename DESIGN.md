@@ -86,6 +86,12 @@ page's question and its short answer, set like the page, with the home city's
 dot map on the food and home cards. `npm run cards`
 (`scripts/share-cards.js`) makes them from `scripts/share-card.html`; run it
 again after changing a question, the fonts or the colours.
+## Motion
+
+One thing moves. On the food page, changing city sends each dot from the
+nearest dot of the city just left to its own place, in about half a second:
+the same ink, rearranged. It is skipped when the visitor has asked for
+reduced motion. Nothing else on the site animates.
 
 ## What to keep out
 
