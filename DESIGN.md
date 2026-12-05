@@ -79,6 +79,14 @@ original stays in `src` for the admin tool and as a fallback; the site only
 loads it on a very large screen or when a sized file is missing.
 `./optimize-images.sh` makes whichever sizes a photo doesn't have yet.
 
+## Share cards
+
+A link to any page unfolds into a 1200 by 630 card in `images/share/`: the
+page's question and its short answer, set like the page, with the home city's
+dot map on the food and home cards. `npm run cards`
+(`scripts/share-cards.js`) makes them from `scripts/share-card.html`; run it
+again after changing a question, the fonts or the colours.
+
 ## What to keep out
 
 Emoji, cards, pills, drop shadows, gradients, rounded boxes, hover-lift,
