@@ -85,6 +85,7 @@ export class AudioSys {
     this.musicBuf = null;
     this.musicSrc = null; // { src, gain } of the copy playing now
     this.musicOn = false;
+    this.hidden = false; // the page is in the background: everything stays silent
     // Fetch the file early (no gesture needed); it is decoded once there is a context.
     this.musicBytes = typeof fetch === 'function'
       ? fetch(MUSIC_URL).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)
@@ -96,6 +97,7 @@ export class AudioSys {
   // Must be called from a tap or key press: browsers block sound until then.
   ensure(engineCount = 6) {
     if (this.ctx) {
+      if (this.hidden) return;
       if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume(); // suspended, or interrupted (iPad after a lock)
       return;
     }
@@ -139,6 +141,13 @@ export class AudioSys {
       })
       .catch(() => {});
     if (ctx.state !== 'running') ctx.resume();
+  }
+  // Switching to another tab or app: browsers keep a Web Audio context playing in
+  // the background (the soundtrack loops forever), so pause it and pick up on return.
+  setHidden(hidden) {
+    this.hidden = hidden;
+    if (!this.ctx || this.ctx.state === 'closed') return;
+    (hidden ? this.ctx.suspend() : this.ctx.resume())?.catch?.(() => {});
   }
   noiseSource() {
     const s = this.ctx.createBufferSource();

@@ -160,7 +160,14 @@ function wake() {
   announcer.unlock();
 }
 document.addEventListener('touchend', wake, { capture: true, passive: true });
-document.addEventListener('visibilitychange', () => { if (document.hidden) announcer.stop(); });
+// Another tab or app in front: no announcer, no soundtrack, no engines until we're back.
+function onPageAway(away) {
+  if (away) announcer.stop();
+  audio.setHidden(away);
+}
+document.addEventListener('visibilitychange', () => onPageAway(document.hidden));
+window.addEventListener('pagehide', () => onPageAway(true));
+window.addEventListener('pageshow', () => onPageAway(document.hidden));
 
 // ------------------------------------------------------------------ state
 const G = {
