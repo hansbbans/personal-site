@@ -232,16 +232,17 @@ class PhotoLightbox {
         this.load(sharp)
             .then(() => {
                 show(sharp);
-                if (!stillShowing()) return null;
+                if (!stillShowing()) return;
 
                 // Have the next photo ready before it is asked for
                 const next = this.photoItems[(this.currentIndex + 1) % this.photoItems.length];
                 if (next !== photo) this.load(this.sizedSrc(next, 'xlarge')).catch(() => {});
 
+                // Only a very large screen can show more than the sharp file
+                // holds. If the original won't load, the sharp one stays.
                 const drawn = Math.max(img.clientWidth, img.clientHeight) * (window.devicePixelRatio || 1);
-                return drawn > SHARP_EDGE * 1.5 ? this.load(photo.src).then(() => show(photo.src)) : null;
-            })
-            .catch(() => show(photo.src));
+                if (drawn > SHARP_EDGE * 1.5) this.load(photo.src).then(() => show(photo.src), () => {});
+            }, () => show(photo.src));
     }
 
     updateLightboxContent() {

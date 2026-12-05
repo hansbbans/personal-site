@@ -64,7 +64,9 @@ nothing on screen jumps when they land:
 
 - City names, counts and the photo year buttons are written into the HTML.
   `npm run sync` (`scripts/sync-static.js`) rewrites them from
-  `data/food-data.json` and `photos.html`, and a unit test fails when they drift.
+  `data/food-data.json` and `photos.html`; a unit test fails when they drift
+  and CI warns. The photo admin does the same to `photos.html` when it saves.
+  The order of the cities lives in one place, `js/cities.js`.
 - The loading line stands outside the list and holds a screen of room.
 - Squares for maps and covers have their shape before they are filled.
 
@@ -75,6 +77,7 @@ edge), `medium` (800), `large` (1200) for the grid, chosen by the browser
 from `srcset`, and `xlarge` (2048) for the enlarged view. The full-size
 original stays in `src` for the admin tool and as a fallback; the site only
 loads it on a very large screen or when a sized file is missing.
+`./optimize-images.sh` makes whichever sizes a photo doesn't have yet.
 
 ## What to keep out
 

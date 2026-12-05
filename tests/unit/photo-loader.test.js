@@ -91,16 +91,10 @@ describe('the gallery page', () => {
     }
   });
 
-  test('the admin tool writes the same attributes', () => {
-    const adminSource = fs.readFileSync(path.join(root, 'js/admin-enhanced.js'), 'utf8');
-    const PhotoAdminApp = new Function(
-      `${adminSource.slice(0, adminSource.indexOf('// Global app instance'))}\nreturn PhotoAdminApp;`
-    )();
-    const admin = Object.create(PhotoAdminApp.prototype);
-    for (const [width, height] of [['1200', '800'], ['800', '1200'], ['', '']]) {
-      expect(admin.srcsetAttrs('images/a.jpg', { width, height })).toBe(
-        ` srcset="${photoSrcset('a.jpg', Number(width), Number(height))}" sizes="${PHOTO_GRID_SIZES}"`
-      );
-    }
+  test('the admin tool gets its srcset from the same code, loaded ahead of it', () => {
+    const admin = fs.readFileSync(path.join(root, 'admin-enhanced.html'), 'utf8');
+    const scripts = [...admin.matchAll(/<script src="(js\/[^"?]+)/g)].map((m) => m[1]);
+    expect(scripts).toEqual(['js/photo-loader.js', 'js/photo-page.js', 'js/admin-enhanced.js']);
+    expect(fs.readFileSync(path.join(root, 'js/admin-enhanced.js'), 'utf8')).not.toMatch(/images\/optimized/);
   });
 });

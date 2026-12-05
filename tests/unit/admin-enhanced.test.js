@@ -7,6 +7,8 @@ const { TextDecoder } = require('util');
 
 // jsdom does not expose TextDecoder; browsers do.
 global.TextDecoder = global.TextDecoder || TextDecoder;
+// admin-enhanced.html loads js/photo-page.js ahead of the admin script
+global.PhotoPage = require('../../js/photo-page.js');
 
 const root = path.join(__dirname, '../..');
 const photosHtml = fs.readFileSync(path.join(root, 'photos.html'), 'utf8');
@@ -92,6 +94,53 @@ describe('PhotoAdminApp photos.html round trip', () => {
     expect(again.photos[0].location).toBe('Rock & Roll "Hall" <of> Fame');
     expect(again.photos[0].alt).toBe('A "quoted" alt & more');
     expect(again.generatePreviewHtml()).toBe(first);
+  });
+
+  test('a saved page keeps every srcset and the same year buttons', () => {
+    const app = makeApp();
+    app.photos = app.parsePhotosFromHtml(photosHtml);
+    app.originalPhotosHtml = photosHtml;
+    const html = app.generatePreviewHtml();
+    const written = (h) => h.replace(/<!--[\s\S]*?-->/g, '').match(/<img src="images\/[^>]*>|<button type="button" class="category-pill[^>]*>.*?<\/button>/g);
+    expect(written(html)).toEqual(written(photosHtml));
+    expect(written(html).length).toBeGreaterThan(app.photos.length);
+  });
+
+  test('deleting the only photo from a year takes that year\'s button away', () => {
+    const app = makeApp();
+    app.photos = app.parsePhotosFromHtml(photosHtml);
+    app.originalPhotosHtml = photosHtml;
+    const years = app.photos.map((p) => p.year);
+    const loneYear = years.find((year) => years.filter((y) => y === year).length === 1);
+    expect(loneYear).toBeTruthy();
+    app.deletedPhotos.add(app.photos.find((p) => p.year === loneYear).id);
+
+    const html = app.generatePreviewHtml();
+    expect(photosHtml).toContain(`data-year="${loneYear}"`);
+    expect(html).not.toContain(`data-year="${loneYear}"`);
+    expect(html).toContain(`data-year="all" aria-pressed="true">All <span class="count">${app.photos.length - 1}</span>`);
+  });
+
+  test('an added photo is written with its srcset and counted under its year', async () => {
+    const app = makeApp();
+    let saved;
+    global.fetch = jest.fn(async (url, options) => {
+      if (options?.method === 'PUT') saved = Buffer.from(JSON.parse(options.body).content, 'base64').toString('utf8');
+      return { ok: true, json: async () => ({ sha: 'abc', content: Buffer.from(photosHtml, 'utf8').toString('base64') }) };
+    });
+    await app.addPhotosToHtml([{ uploadedPath: 'images/new_one.jpg', alt: 'New', location: 'Lisbon', year: '1999', width: 800, height: 1200 }]);
+
+    expect(saved).toContain('<img src="images/new_one.jpg" alt="New" width="800" height="1200" loading="lazy" srcset="images/optimized/small/new_one.jpg 267w,');
+    expect(saved).toContain('data-year="1999" aria-pressed="false">1999 <span class="count">1</span>');
+    expect(PhotoPage.syncPhotoPage(saved) === saved).toBe(true);
+  });
+
+  test('a page with nowhere to write the year buttons is still saved', () => {
+    const app = makeApp();
+    const older = photosHtml.replace(' id="photoYears"', '');
+    app.photos = app.parsePhotosFromHtml(older);
+    app.originalPhotosHtml = older;
+    expect(realPhotoCount(app.generatePreviewHtml())).toBe(realPhotoCount(older));
   });
 
   test('decodes GitHub base64 content as UTF-8', () => {

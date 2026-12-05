@@ -107,6 +107,42 @@ test.describe('Food page list and dot map', () => {
     expect(look.onTop).toBe(true);
   });
 
+  test('a dot lifted above its neighbours goes back when the pointer moves on', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/food.html');
+    await page.waitForSelector('.food-card');
+    // Everything drawn on the map, in stacking order
+    const stack = () => page.locator('#cityDotmap svg > *').evaluateAll((nodes) =>
+      nodes.map((node) => node.matches('.dot') ? `${node.getAttribute('cx')},${node.getAttribute('cy')}` : node.getAttribute('class')));
+    const before = await stack();
+    expect(before.slice(-2)).toEqual(['dotmap-scale', 'dotmap-north']);
+
+    await page.locator('.food-card:not(.is-favorite)').first().hover();
+    await expect(page.locator('#cityDotmap circle.dot.is-active')).toHaveCount(1);
+    // Lifted above the dots, but the scale bar and north mark stay over it
+    const during = await stack();
+    expect(during).not.toEqual(before);
+    expect(during.slice(-2)).toEqual(['dotmap-scale', 'dotmap-north']);
+
+    await page.locator('.question').first().hover();
+    await expect(page.locator('#cityDotmap circle.dot.is-active')).toHaveCount(0);
+    expect(await stack()).toEqual(before);
+  });
+
+  test('a filter does not repeat its own name beside every place', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/food.html');
+    await page.waitForSelector('.food-card');
+    await page.locator('.main-category-pill', { hasText: 'Asian' }).click();
+    const kind = page.locator('.subcategory-pill:not([data-subcategory="all"])').first();
+    const name = await kind.getAttribute('data-subcategory');
+    await kind.click();
+    await expect(page.locator('.subcategory-pill.active')).toHaveAttribute('data-subcategory', name);
+    const beside = await page.locator('.food-card-category').allTextContents();
+    expect(beside.length).toBeGreaterThan(0);
+    expect(beside.map((text) => text.trim())).not.toContain(name);
+  });
+
   test('picking a dot lights up its row and moves focus to it', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/food.html?city=Paris');
@@ -196,6 +232,31 @@ test.describe('Food page list and dot map', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(page.locator('.dotmap-frame')).toBeVisible();
     await expect(page.locator('#mapWrapper')).toBeHidden();
+  });
+
+  test('a street map asked for before it has loaded says so, then draws when it arrives', async ({ page }) => {
+    // Google's script is blocked for this group of tests
+    await page.goto('/food.html');
+    await page.waitForSelector('.food-card');
+    await page.locator('#mapToggle').click();
+    await expect(page.locator('#map .map-unavailable')).toHaveText(/hasn.t loaded/);
+
+    // The script turns up late and calls back, as the real one does
+    await page.evaluate(() => {
+      window.pins = 0;
+      window.google = { maps: {
+        Map: class { constructor(box) { box.dataset.drawn = 'yes'; } setCenter() {} setZoom() {} fitBounds() {} getZoom() { return 12; } },
+        Marker: class { constructor() { window.pins += 1; } setMap() {} addListener() {} },
+        InfoWindow: class { open() {} close() {} },
+        LatLngBounds: class { extend() {} getCenter() {} },
+        event: { trigger() {}, addListenerOnce() {} },
+        Size: class {}, Point: class {}
+      } };
+      window.initMap();
+    });
+    await expect(page.locator('#map')).toHaveAttribute('data-drawn', 'yes');
+    await expect(page.locator('#map .map-unavailable')).toHaveCount(0);
+    expect(await page.evaluate(() => window.pins)).toBeGreaterThan(0);
   });
 
   test('on a phone the first restaurant is on the first screen', async ({ page }) => {
@@ -379,6 +440,25 @@ test.describe('Photos page', () => {
     await expect(viewer).toHaveAttribute('src', /optimized\/xlarge/);
     const after = await viewer.boundingBox();
     expect(after).toEqual(before);
+  });
+
+  test('when the full-size original fails on a very large screen, the sharp photo stays', async ({ browser, browserName }) => {
+    test.skip(browserName !== 'chromium', 'One browser is enough for a screen this size');
+    // Big and dense enough that the viewer asks for more than the 2048px file
+    const context = await browser.newContext({ viewport: { width: 2000, height: 1400 }, deviceScaleFactor: 2 });
+    const page = await context.newPage();
+    const asked = [];
+    await page.route(/\/images\/[^/]+\.jpe?g$/i, (route) => { asked.push(route.request().url()); return route.abort(); });
+    await page.goto('/photos.html');
+    await page.locator('.photo-item').first().click();
+
+    const viewer = page.locator('#lightbox-img');
+    await expect(viewer).toHaveAttribute('src', /optimized\/xlarge/);
+    await expect.poll(() => asked.length).toBeGreaterThan(0);
+    await page.waitForTimeout(300);
+    await expect(viewer).toHaveAttribute('src', /optimized\/xlarge/);
+    expect(await viewer.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+    await context.close();
   });
 
   test('photos run newest first', async ({ page }) => {

@@ -844,7 +844,7 @@ class PhotoAdminApp {
         // Generate new photo blocks
         const newPhotoBlocks = uploads.map(upload => `
                     <div class="photo-item"${this.photoItemAttrs(upload)}>
-                        <img src="${upload.uploadedPath}" alt="${this.escapeHtml(upload.alt || 'Photo')}"${this.dimensionAttrs(upload)} loading="lazy"${this.srcsetAttrs(upload.uploadedPath, upload)}>
+                        <img src="${upload.uploadedPath}" alt="${this.escapeHtml(upload.alt || 'Photo')}"${this.dimensionAttrs(upload)} loading="lazy">
                         <div class="photo-overlay">
                             <span class="photo-location">${this.escapeHtml(upload.location)}</span>
                             <span class="photo-year">${this.escapeHtml(upload.year)}</span>
@@ -859,6 +859,7 @@ class PhotoAdminApp {
         }
         
         html = html.substring(0, markerPos + marker.length) + '\n' + newPhotoBlocks + html.substring(markerPos + marker.length);
+        html = this.syncWrittenIn(html);
 
         // Commit updated HTML
         const updateResponse = await fetch(
@@ -1013,17 +1014,17 @@ class PhotoAdminApp {
         return width && height ? ` width="${width}" height="${height}"` : '';
     }
 
-    // The gallery shows one of these smaller files and leaves the original in
-    // src for the enlarged view. Same attributes as photoSrcset() in
-    // js/photo-loader.js, which also covers a photo whose files don't exist yet.
-    srcsetAttrs(path, { width, height }) {
-        const filename = path.split('/').pop();
-        if (/[\s,]/.test(filename)) return '';
-        const portrait = Number(width) > 0 && Number(height) > Number(width);
-        const srcset = Object.entries({ small: 400, medium: 800, large: 1200 })
-            .map(([size, edge]) => `images/optimized/${size}/${filename} ${portrait ? Math.round(edge * width / height) : edge}w`)
-            .join(', ');
-        return ` srcset="${srcset}" sizes="(max-width: 520px) 100vw, (max-width: 960px) 50vw, (max-width: 1248px) 33vw, 24rem"`;
+    // The page carries a row of year buttons and a srcset per photo, both
+    // worked out from its photos (js/photo-page.js). Saving the page brings
+    // them up to date; a page they can't be written into is saved as it is,
+    // and the gallery's own scripts fill them in when it loads.
+    syncWrittenIn(html) {
+        try {
+            return PhotoPage.syncPhotoPage(html);
+        } catch (error) {
+            console.warn('Saved photos.html without refreshing its year buttons:', error);
+            return html;
+        }
     }
 
     // absoluteImageUrls is for the admin preview only; committed HTML must keep
@@ -1038,7 +1039,7 @@ class PhotoAdminApp {
         // Generate updated photo blocks
         const photoBlocks = activePhotos.map(photo => `
                     <div class="photo-item"${this.photoItemAttrs(photo)}>
-                        <img src="${absoluteImageUrls ? this.getImageUrl(photo.src) : photo.src}" alt="${this.escapeHtml(photo.alt)}"${this.dimensionAttrs(photo)} loading="lazy"${absoluteImageUrls ? '' : this.srcsetAttrs(photo.src, photo)}>
+                        <img src="${absoluteImageUrls ? this.getImageUrl(photo.src) : photo.src}" alt="${this.escapeHtml(photo.alt)}"${this.dimensionAttrs(photo)} loading="lazy">
                         <div class="photo-overlay">
                             <span class="photo-location${photo.locationUnknown && photo.location === photo.originalLocation ? ' photo-location-unknown' : ''}">${this.escapeHtml(photo.location)}</span>
                             ${photo.year ? `<span class="photo-year">${this.escapeHtml(photo.year)}</span>` : ''}
@@ -1073,8 +1074,8 @@ class PhotoAdminApp {
         }
         
         html = html.substring(0, gridStart) + '\n' + photoBlocks + '\n                ' + html.substring(actualGridEnd);
-        
-        return html;
+
+        return this.syncWrittenIn(html);
     }
 
     closePreview() {

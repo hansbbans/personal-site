@@ -20,12 +20,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
 
-        // Same order as the food page: home first, then by how much is there
-        const cities = [...data.cities].sort((a, b) => {
-            if (a.name === 'NYC') return -1;
-            if (b.name === 'NYC') return 1;
-            return (b.restaurants?.length || 0) - (a.restaurants?.length || 0);
-        });
+        // Same order as the food page (js/cities.js)
+        const cities = sortCities(data.cities);
 
         const total = cities.reduce((sum, city) => sum + (city.restaurants?.length || 0), 0);
         if (count) count.textContent = `${total} places in ${cities.length} cities`;

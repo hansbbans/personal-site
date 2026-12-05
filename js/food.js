@@ -1,7 +1,7 @@
 // Food guide: city picker, cuisine filters, the list, the dot map and the
 // optional street map.
 // FOOD_CATEGORIES and getCategoryInfo come from food-categories.js,
-// DotMap from dotmap.js.
+// HOME_CITY and sortCities from cities.js, DotMap from dotmap.js.
 
 // State
 let currentCity = 0;
@@ -11,10 +11,10 @@ let citiesData = [];
 let map;
 let markers = [];
 let mapVisible = false;
+let placeIndex = new Map(); // restaurant -> where it comes in its city's list
 let cityDots = new Map(); // restaurant -> its dot on the dot map
 let cityAway = new Set(); // restaurants too far from the city to be on its map
-
-const HOME_CITY = 'NYC';
+let raisedDot = null; // the dot lifted above its neighbours, and where it belongs
 
 // Map legacy category to new hierarchical system
 function mapCategory(legacyCategory) {
@@ -68,13 +68,21 @@ function setupMapToggle() {
         // The street map takes the dot map's place rather than stacking under it
         toggle.closest('.food-map')?.classList.toggle('showing-streets', mapVisible);
 
-        // Trigger map resize when shown
-        if (mapVisible && map) {
-            setTimeout(() => {
-                google.maps.event.trigger(map, 'resize');
-                updateMap(getFilteredRestaurants());
-            }, 100);
+        if (!mapVisible) return;
+        if (!map) {
+            // Google's script is still on its way, or was blocked. initMap
+            // draws the map over this line if the script does arrive.
+            const box = document.getElementById('map');
+            if (box && !box.hasChildNodes()) {
+                box.innerHTML = '<p class="map-unavailable">The street map hasn&rsquo;t loaded. The dot map shows the same places.</p>';
+            }
+            return;
         }
+        // Trigger map resize when shown
+        setTimeout(() => {
+            google.maps.event.trigger(map, 'resize');
+            updateMap(getFilteredRestaurants());
+        }, 100);
     });
 }
 
@@ -84,7 +92,6 @@ async function loadRestaurantData() {
         const response = await fetch('data/food-data.json');
         const data = await response.json();
 
-        // Sort cities: NYC first (home base), then by restaurant count descending
         citiesData = sortCities(data.cities);
 
         renderCityTabs();
@@ -108,20 +115,6 @@ function cityIndexFromUrl() {
     if (!wanted) return 0;
     const index = citiesData.findIndex((city) => city.name.toLowerCase() === wanted.trim().toLowerCase());
     return index === -1 ? 0 : index;
-}
-
-// Sort cities: NYC first, then by restaurant count descending
-function sortCities(cities) {
-    return cities.sort((a, b) => {
-        // NYC always first (home base)
-        if (a.name === HOME_CITY) return -1;
-        if (b.name === HOME_CITY) return 1;
-
-        // Then sort by restaurant count descending
-        const countA = a.restaurants?.length || 0;
-        const countB = b.restaurants?.length || 0;
-        return countB - countA;
-    });
 }
 
 function parseRestaurantData(values) {
@@ -336,6 +329,8 @@ function showCity(index) {
     const count = document.getElementById('cityCount');
     if (count && city) count.textContent = city.restaurants.length;
 
+    placeIndex = new Map((city?.restaurants || []).map((place, i) => [place, i]));
+
     renderMainCategoryFilters();
     renderSubcategoryFilters();
     renderDotMap();
@@ -364,9 +359,10 @@ function renderDotMap() {
     });
     cityDots = drawn.dots;
     cityAway = new Set(drawn.away.map(({ place }) => place));
+    raisedDot = null;
 
     cityDots.forEach((dot, place) => {
-        const index = places.indexOf(place);
+        const index = placeIndex.get(place);
         dot.addEventListener('pointerenter', () => highlightPlace(index, true));
         dot.addEventListener('pointerleave', () => highlightPlace(index, false));
         dot.addEventListener('click', () => {
@@ -401,14 +397,24 @@ function rowFor(index) {
 function highlightPlace(index, on, { raise = false } = {}) {
     document.querySelectorAll('.food-card.is-active, .dotmap .dot.is-active')
         .forEach((lit) => lit.classList.remove('is-active'));
+    // The last dot lifted goes back where it was, so favorites stay on top
+    if (raisedDot) {
+        raisedDot.dot.parentNode?.insertBefore(raisedDot.dot, raisedDot.next);
+        raisedDot = null;
+    }
 
     const place = citiesData[currentCity]?.restaurants[index];
     const dot = place && cityDots.get(place);
     if (on) {
         rowFor(index)?.classList.add('is-active');
         dot?.classList.add('is-active');
-        // Dots overlap where a city is dense; the one asked about goes on top
-        if (raise && dot && dot !== dot.parentNode.lastElementChild) dot.parentNode.appendChild(dot);
+        // Dots overlap where a city is dense; the one asked about goes above
+        // the other dots, though still under the scale bar and north mark
+        const lastDot = raise && dot ? [...dot.parentNode.querySelectorAll('.dot')].pop() : null;
+        if (lastDot && lastDot !== dot) {
+            raisedDot = { dot, next: dot.nextSibling };
+            lastDot.after(dot);
+        }
     }
     const caption = document.getElementById('cityDotmapCaption');
     if (caption) caption.textContent = on && place ? place.name : '';
@@ -488,7 +494,8 @@ function groupNearby(restaurants) {
 // The cuisine is only worth showing when the heading or the filter doesn't already say it
 function cuisineBeside(r, groupTitle) {
     const cuisine = cuisineLabel(r) || '';
-    return cuisine === groupTitle || cuisine === currentMainCategory ? '' : cuisine;
+    const said = [groupTitle, currentMainCategory, currentSubcategory];
+    return said.includes(cuisine) ? '' : cuisine;
 }
 
 function renderRow(r, index, groupTitle) {
@@ -570,7 +577,7 @@ function renderCards() {
         <section class="food-group">
             ${title ? `<h2 class="food-group-title">${escapeHtml(title)} <span class="count">${items.length}</span></h2>` : ''}
             <ul class="food-rows">
-                ${items.map((r) => renderRow(r, all.indexOf(r), title)).join('')}
+                ${items.map((r) => renderRow(r, placeIndex.get(r), title)).join('')}
             </ul>
         </section>
     `).join('');
@@ -686,6 +693,8 @@ function initMap() {
     const center = getCityCenter(citiesData[currentCity]);
 
     try {
+        // Clears the line shown when the map was asked for before it loaded
+        mapElement.textContent = '';
         map = new google.maps.Map(mapElement, {
             zoom: 12,
             center: center,
@@ -697,7 +706,10 @@ function initMap() {
     } catch (error) {
         console.error('Failed to initialize map:', error);
         mapElement.innerHTML = '<p class="map-unavailable">Map unavailable</p>';
+        return;
     }
+    // Already asked for: draw the places now rather than at the next filter
+    if (mapVisible) updateMap(getFilteredRestaurants());
 }
 
 function updateMap(restaurants) {

@@ -2,7 +2,9 @@
 // first paint. These fail when a page has fallen out of step with its data.
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { syncFood, syncHome, syncPhotos, pages } = require('../../scripts/sync-static');
+const { sortCities } = require('../../js/cities.js');
 
 const root = path.join(__dirname, '../..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -10,6 +12,38 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 test.each(pages(root))('%s is in step with its data (if not, run: npm run sync)', (file, sync) => {
   const html = read(file);
   expect(sync(html) === html).toBe(true);
+});
+
+test('the command-line check agrees, and changes nothing', () => {
+  const before = pages(root).map(([file]) => read(file));
+  const said = execFileSync('node', [path.join(root, 'scripts/sync-static.js'), '--check'], { encoding: 'utf8' });
+  expect(said).not.toContain('out of step');
+  expect(pages(root).map(([file]) => read(file))).toEqual(before);
+});
+
+describe('the order of the cities', () => {
+  const cities = [
+    { name: 'Lima', restaurants: [{}, {}] },
+    { name: 'Oslo', restaurants: [{}, {}] },
+    { name: 'NYC', restaurants: [{}] },
+    { name: 'Rome', restaurants: [{}, {}, {}] },
+    { name: 'Nowhere' }
+  ];
+
+  test('home first, then the most places; ties keep the order they came in', () => {
+    expect(sortCities(cities).map((city) => city.name)).toEqual(['NYC', 'Rome', 'Lima', 'Oslo', 'Nowhere']);
+  });
+
+  test('the list handed in is left as it was', () => {
+    sortCities(cities);
+    expect(cities[0].name).toBe('Lima');
+  });
+
+  test.each(['food.html', 'index.html'])('%s loads the shared order before the script that uses it', (file) => {
+    const scripts = [...read(file).matchAll(/<script src="js\/([^"?]+)/g)].map((m) => m[1]);
+    expect(scripts).toContain('cities.js');
+    expect(scripts.indexOf('cities.js')).toBeLessThan(scripts.indexOf(file === 'food.html' ? 'food.js' : 'home.js'));
+  });
 });
 
 describe('what gets written', () => {
