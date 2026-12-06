@@ -1,6 +1,17 @@
 // Behaviour added with the December 2026 redesign.
 const { test, expect } = require('@playwright/test');
 
+// Whether the browser under test puts a reloaded page back where it was at
+// all, asked of a page that is tall from the start. The Firefox the test tool
+// drives does not, so tests about keeping one's place have nothing to check there.
+async function putsReloadedPageBack(page) {
+  await page.goto('/photos.html');
+  await page.evaluate(() => window.scrollTo(0, 700));
+  await page.waitForTimeout(400);
+  await page.reload();
+  return expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 3000 }).toBeGreaterThan(600).then(() => true, () => false);
+}
+
 test.describe('Home page', () => {
   test('pointing at a city puts it in the question and links to its list', async ({ page }) => {
     await page.goto('/index.html');
@@ -253,17 +264,21 @@ test.describe('Food page list and dot map', () => {
 
   test('a link to the map lands on the map, and changing city drops that part of the address', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    const restores = await putsReloadedPageBack(page);
     await page.goto('/food.html#foodMap');
     await page.waitForSelector('.food-card');
     await expect(page.locator('#foodMap')).toBeInViewport();
     // Having scrolled back up the list, a reload must not throw the reader
-    // down to the map again
-    await page.evaluate(() => window.scrollTo(0, 900));
-    await page.waitForTimeout(400);
-    await page.reload();
-    await page.waitForSelector('.food-card');
-    await page.waitForTimeout(600);
-    await expect(page.locator('#foodMap')).not.toBeInViewport();
+    // down to the map again. (A browser that never puts a reloaded page back
+    // goes to the map by itself, as it would on a first visit.)
+    if (restores) {
+      await page.evaluate(() => window.scrollTo(0, 900));
+      await page.waitForTimeout(400);
+      await page.reload();
+      await page.waitForSelector('.food-card');
+      await page.waitForTimeout(600);
+      await expect(page.locator('#foodMap')).not.toBeInViewport();
+    }
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.locator('.city-tab', { hasText: 'Paris' }).click();
     expect(new URL(page.url()).hash).toBe('');
@@ -582,15 +597,9 @@ test.describe('A reload keeps your place', () => {
   ];
   for (const [path, row, sheet] of pages) {
     test(`${path} comes back where it was`, async ({ page }) => {
-      // First ask the browser under test whether it puts a reloaded page back
-      // at all, on a page that is tall from the start. One that does not has
-      // nothing for the list pages to hold on to.
-      await page.goto('/photos.html');
-      await page.evaluate(() => window.scrollTo(0, 700));
-      await page.waitForTimeout(400);
-      await page.reload();
-      const restores = await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 3000 }).toBeGreaterThan(600).then(() => true, () => false);
-      test.skip(!restores, 'this test browser does not put a reloaded page back where it was');
+      // A browser that does not put even a finished page back has nothing
+      // for the list pages to hold on to
+      test.skip(!(await putsReloadedPageBack(page)), 'this test browser does not put a reloaded page back where it was');
 
       if (sheet) {
         await page.route(/sheets\.googleapis\.com/, async (route) => {
