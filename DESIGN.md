@@ -30,6 +30,9 @@ If red starts showing up as decoration, it stops meaning anything.
   for labels in the margin and for names.
 - **Libre Franklin** for everything you read.
 - Both are self-hosted variable fonts in `fonts/` (SIL Open Font License).
+- Until they arrive, Georgia and Helvetica stand in, set to the same widths
+  (`Besley Fallback` and `Franklin Fallback` in `css/style.css`), so lines
+  break in the same places and nothing moves when the real fonts land.
 - No monospace, no uppercase letterspaced labels.
 
 ## Layout
@@ -45,17 +48,24 @@ If red starts showing up as decoration, it stops meaning anything.
 `js/dotmap.js` draws restaurants as dots from their coordinates, north up,
 with no map tiles. The home page shows one small map per city; the food page
 shows a large one tied to the list (hover a row and its dot lights up, and the
-other way round). The Google street map is restyled in the same two inks and
-swaps in for the dot map on request.
+other way round). Pointing anywhere on the map picks the nearest dot, never
+whichever happens to be drawn on top; dots that share a spot are named
+together, and a dot that has been picked stays lit. The Google street map is
+restyled in the same two inks and swaps in for the dot map on request.
 
 ## Lists and links
 
 - A list is rows separated by hairlines. Books are the one exception: covers
   standing on a hairline, each with its title and author underneath.
 - Anything that goes somewhere is underlined: thin and quiet for names in a
-  list, blue for links in running text.
+  list (one weight and one offset on every page), blue for links in running
+  text.
 - Filters (kinds of food, kinds of book, years of photos) are one row of plain
-  words with counts. On a phone the cities scroll sideways on a single line.
+  words with counts. On a phone the cities scroll sideways on a single line
+  that fades out at its right edge, the one gradient on the site, there to
+  say the row goes on. The years sit in even columns.
+- A kind of food is not printed beside a place when the heading, the chosen
+  filter or most of the list already says it.
 
 ## Nothing moves while a page loads
 
@@ -83,15 +93,19 @@ loads it on a very large screen or when a sized file is missing.
 
 A link to any page unfolds into a 1200 by 630 card in `images/share/`: the
 page's question and its short answer, set like the page, with the home city's
-dot map on the food and home cards. `npm run cards`
-(`scripts/share-cards.js`) makes them from `scripts/share-card.html`; run it
-again after changing a question, the fonts or the colours.
+dot map on the food and home cards and the first photo on the photos card.
+`npm run cards` (`scripts/share-cards.js`) makes them from
+`scripts/share-card.html`; run it again after changing a question, the fonts,
+the colours or the first photo.
+
 ## Motion
 
 One thing moves. On the food page, changing city sends each dot from the
-nearest dot of the city just left to its own place, in about half a second:
-the same ink, rearranged. It is skipped when the visitor has asked for
-reduced motion. Nothing else on the site animates.
+nearest dot of the city just left to its own place, in under a second: the
+same ink, rearranged. Favorites travel to favorites. A dot the new city has
+no use for fades where it stands, and one it has to add fades in. It is
+skipped when the visitor has asked for reduced motion. Nothing else on the
+site animates.
 
 ## What to keep out
 

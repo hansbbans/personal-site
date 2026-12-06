@@ -25,8 +25,9 @@ describe.each(CARDS)('the card for $page.html', (card) => {
     // Width and height sit at fixed places in a PNG's first chunk
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([WIDTH, HEIGHT]);
     expect([meta(html, 'og:image:width'), meta(html, 'og:image:height')]).toEqual([String(WIDTH), String(HEIGHT)]);
-    // Flat colour and type; a card far heavier than this has gone wrong
-    expect(png.length).toBeLessThan(200 * 1024);
+    // Flat colour and type; a card far heavier than this has gone wrong.
+    // A photo, where a card carries one, weighs more than the rest of it.
+    expect(png.length).toBeLessThan((card.photo ? 450 : 200) * 1024);
   });
 });
 

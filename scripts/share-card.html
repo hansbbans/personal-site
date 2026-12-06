@@ -45,6 +45,9 @@
         .card-map { flex: none; width: 380px; height: 380px; border: 1px solid var(--rule); }
         .card-map:empty { display: none; }
         .card-map svg { display: block; width: 100%; height: 100%; }
+        .card-photo { flex: none; width: 380px; height: 380px; }
+        .card-photo:empty { display: none; }
+        .card-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
     </style>
 </head>
 <body>
@@ -59,6 +62,7 @@
                 <p class="card-answer" id="answer"></p>
             </div>
             <div class="card-map" id="map"></div>
+            <div class="card-photo" id="photo"></div>
         </div>
     </div>
     <script src="../js/dotmap.js"></script>

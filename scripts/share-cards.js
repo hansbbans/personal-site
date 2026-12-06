@@ -2,13 +2,15 @@
 
 // Makes images/share/<page>.png: the picture a link to each page unfolds
 // into when it is sent in a message or posted. Each card is that page's
-// question and its short answer, set like the page itself; the food and home
-// cards also carry the dot map of the home city.
+// question and its short answer, set like the page itself. The food and home
+// cards also carry the dot map of the home city, and the photos card the
+// first photo on the photos page.
 // Also makes apple-touch-icon.png from favicon.svg.
 //
 //   npm run cards
 //
-// Run it again after changing a question below, the fonts or the colours.
+// Run it again after changing a question below, the fonts, the colours or
+// the first photo.
 // The pages point at these files from their og:image tags.
 const fs = require('fs');
 const path = require('path');
@@ -38,12 +40,13 @@ const CARDS = [
     {
         page: 'books',
         question: 'What should I read next?',
-        answer: 'The ones that stuck: mostly novels, with some non-fiction, business and theology.'
+        answer: 'The ones that stuck: fiction, non-fiction, business and Christian books.'
     },
     {
         page: 'photos',
         question: 'Where was that taken?',
-        answer: 'Kyoto, Zion, Paris, Big Sur, and home in New York. The place is written under each photo.'
+        answer: 'Kyoto, Zion, Paris, Big Sur, and home in New York. The place is written under each photo.',
+        photo: true
     },
     {
         page: 'now',
@@ -64,10 +67,20 @@ const ICON = 180;
 // What a card says, for the og:image:alt of the page it belongs to
 const cardAlt = (card) => `${card.question.replace(/<[^>]+>/g, '')} ${card.answer}`;
 
+// The first photo on the photos page, at the size nearest the card's square
+function firstPhoto(root) {
+    const gallery = fs.readFileSync(path.join(root, 'photos.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+    const name = gallery.match(/<img src="images\/([^"/]+)"/)?.[1];
+    if (!name) return null;
+    const sized = path.join(root, 'images/optimized/medium', name);
+    return pathToFileURL(fs.existsSync(sized) ? sized : path.join(root, 'images', name)).href;
+}
+
 async function makeCards(root) {
     const { chromium } = require('playwright');
     const { cities } = JSON.parse(fs.readFileSync(path.join(root, 'data/food-data.json'), 'utf8'));
     const home = cities.find((city) => city.name === HOME_CITY);
+    const photo = firstPhoto(root);
     const out = path.join(root, 'images/share');
     fs.mkdirSync(out, { recursive: true });
 
@@ -76,7 +89,7 @@ async function makeCards(root) {
     await page.goto(pathToFileURL(path.join(root, 'scripts/share-card.html')).href);
 
     for (const card of CARDS) {
-        await page.evaluate(({ card, places }) => {
+        await page.evaluate(async ({ card, places, photo }) => {
             const question = document.getElementById('question');
             question.innerHTML = card.question;
             question.classList.toggle('is-statement', !!card.statement);
@@ -84,8 +97,16 @@ async function makeCards(root) {
             const map = document.getElementById('map');
             map.replaceChildren();
             if (card.map) DotMap.render(map, places, { width: 380, height: 380, pad: 44, radius: 6, furniture: false });
-            return document.fonts.ready;
-        }, { card, places: home ? home.restaurants : [] });
+            const frame = document.getElementById('photo');
+            frame.replaceChildren();
+            if (card.photo && photo) {
+                const image = new Image();
+                image.src = photo;
+                await image.decode();
+                frame.append(image);
+            }
+            await document.fonts.ready;
+        }, { card, places: home ? home.restaurants : [], photo });
 
         // Words that run off the card are a mistake in the list above
         const fits = await page.evaluate(() => {
