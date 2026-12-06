@@ -368,6 +368,19 @@ test.describe('Food page list and dot map', () => {
     expect(beside.some(([, label]) => label)).toBe(true);
   });
 
+  test('headings never skip a level: names are h2 in a plain list, h3 under a heading', async ({ page }) => {
+    await page.goto('/food.html?city=Tokyo');
+    await page.waitForSelector('.food-card');
+    await expect(page.locator('.food-group-title')).toHaveCount(0);
+    await expect(page.locator('h3.food-card-name')).toHaveCount(0);
+    await expect(page.locator('h2.food-card-name').first()).toBeVisible();
+    await page.goto('/food.html');
+    await page.waitForSelector('.food-card');
+    await expect(page.locator('h2.food-group-title').first()).toBeVisible();
+    await expect(page.locator('h2.food-card-name')).toHaveCount(0);
+    await expect(page.locator('h3.food-card-name').first()).toBeVisible();
+  });
+
   test('a city that is nearly all one kind gets no heading for it', async ({ page }) => {
     await page.goto('/food.html?city=Tokyo');
     await page.waitForSelector('.food-card');
@@ -531,6 +544,58 @@ test.describe('A list that never arrives', () => {
       await page.clock.fastForward(20000);
       await expect(page.locator(grid)).toContainText('The list didn’t load.');
       await expect(page.locator(grid)).not.toContainText('Loading');
+    });
+  }
+});
+
+test.describe('A reload keeps your place', () => {
+  // These pages draw their lists after they load. For a moment the page is
+  // too short for the browser to put it back where it was, unless it is held.
+  const gear = [['Name', 'Category', 'Description', 'Badge', 'Amazon Link'],
+    ...Array.from({ length: 60 }, (_, i) => [`Thing ${i}`, `Kind ${i % 6}`, 'A note about it that runs a little way along the line', '', ''])];
+  const pages = [
+    ['/food.html', '.food-card', null],
+    ['/gear.html', '.gear-category-item', gear]
+  ];
+  for (const [path, row, sheet] of pages) {
+    test(`${path} comes back where it was`, async ({ page }) => {
+      // First ask the browser under test whether it puts a reloaded page back
+      // at all, on a page that is tall from the start. One that does not has
+      // nothing for the list pages to hold on to.
+      await page.goto('/photos.html');
+      await page.evaluate(() => window.scrollTo(0, 700));
+      await page.waitForTimeout(400);
+      await page.reload();
+      const restores = await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 3000 }).toBeGreaterThan(600).then(() => true, () => false);
+      test.skip(!restores, 'this test browser does not put a reloaded page back where it was');
+
+      if (sheet) {
+        await page.route(/sheets\.googleapis\.com/, async (route) => {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ values: sheet }) });
+        });
+      } else {
+        await page.route(/data\/food-data\.json/, async (route) => {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          await route.continue();
+        });
+      }
+      await page.goto(path);
+      await page.waitForSelector(row);
+      const left = await page.evaluate(() => {
+        const y = Math.round((document.documentElement.scrollHeight - window.innerHeight) * 0.6);
+        window.scrollTo(0, y);
+        return y;
+      });
+      expect(left).toBeGreaterThan(400);
+      // A browser notes where a page is a moment after it stops moving
+      await page.waitForTimeout(400);
+      await page.reload();
+      await page.waitForSelector(row);
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(left - 80);
+      expect(await page.evaluate(() => window.scrollY)).toBeLessThan(left + 80);
+      // Nothing is left propping the page open
+      expect(await page.evaluate(() => document.documentElement.style.minHeight)).toBe('');
     });
   }
 });

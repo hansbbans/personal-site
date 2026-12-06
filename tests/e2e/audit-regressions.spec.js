@@ -412,6 +412,8 @@ test.describe('Dark mode contrast', () => {
 
   test('home-city count badge on the food page', async ({ page }) => {
     await page.goto('/food.html');
+    // The row of cities is drawn again when the list lands; measure the one that stays
+    await page.waitForSelector('.food-card');
     expect(await contrastOf(page.locator('.city-tab.home-base.active .city-count'))).toBeGreaterThanOrEqual(3);
   });
 });

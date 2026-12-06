@@ -78,6 +78,9 @@ nothing on screen jumps when they land:
   and CI warns. The photo admin does the same to `photos.html` when it saves.
   The order of the cities lives in one place, `js/cities.js`.
 - The loading line stands outside the list and holds a screen of room.
+- After a reload or a step back, the page is held as tall as it was until the
+  list is in (`js/hold-place.js`), so the browser can put it back where it
+  was.
 - Squares for maps and covers have their shape before they are filled.
 
 ## Photos
