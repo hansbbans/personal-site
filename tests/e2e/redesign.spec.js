@@ -550,7 +550,14 @@ test.describe('Photos page', () => {
       await target.setViewportSize({ width: 390, height: 844 });
       await target.goto('/photos.html');
       await target.evaluate(() => document.fonts.ready);
-      return target.locator('#photoYears button').evaluateAll((buttons) => buttons.map((button) => Math.round(button.getBoundingClientRect().top)));
+      // Which row each button is on. Where the rows start is not compared:
+      // a machine with neither Georgia nor Helvetica sets the question above
+      // them in whatever it has.
+      return target.locator('#photoYears button').evaluateAll((buttons) => {
+        const tops = buttons.map((button) => Math.round(button.getBoundingClientRect().top));
+        const rows = [...new Set(tops)].sort((a, b) => a - b);
+        return tops.map((top) => rows.indexOf(top));
+      });
     };
     const withFonts = await rows(page);
     const context = await browser.newContext();
