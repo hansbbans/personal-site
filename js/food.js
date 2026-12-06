@@ -17,6 +17,8 @@ let cityAway = new Set(); // restaurants too far from the city to be on its map
 let raisedDot = null; // the dot lifted above its neighbours, and where it belongs
 let pinnedPlace = null; // the place last picked on the map; it stays lit until another is pointed at
 let commonFamily = null; // the family most of the list on screen belongs to, if there is one
+let pickedAt = null; // where the pointer was when a dot was picked, until it moves from there
+let wantedCity = null; // a city picked before the list had arrived
 
 // Map legacy category to new hierarchical system
 function mapCategory(legacyCategory) {
@@ -48,6 +50,7 @@ function mapsLinkFor(r) {
 document.addEventListener('DOMContentLoaded', () => {
     loadRestaurantData();
     setupMapToggle();
+    setupCityTabs();
     setupListHover();
     setupDotMapPointer();
 });
@@ -98,14 +101,24 @@ async function loadRestaurantData() {
         citiesData = sortCities(data.cities);
 
         renderCityTabs();
-        showCity(cityIndexFromUrl());
+        if (wantedCity !== null && citiesData[wantedCity]) {
+            showCity(wantedCity);
+            rememberCityInUrl();
+        } else {
+            showCity(cityIndexFromUrl());
+        }
         document.querySelector('.map-jump').hidden = false;
+        // A link to a part of the page (the map) was followed before that part
+        // had its place; go there now that the list above it is in
+        const target = window.location.hash ? document.getElementById(window.location.hash.slice(1)) : null;
+        if (target) target.scrollIntoView();
     } catch (error) {
         console.error('Error loading restaurant data:', error);
         document.getElementById('foodGrid').innerHTML =
             '<p class="list-message">The list didn&rsquo;t load. Reload the page to try again.</p>';
-        // No list means nothing to map or download
+        // No list means nothing to map, and no other city to offer
         document.querySelector('.food-map').hidden = true;
+        document.querySelectorAll('.page-head .answer').forEach((part) => { part.hidden = true; });
     } finally {
         // The list, or the reason there is none, takes the loading line's place
         document.getElementById('foodLoading')?.remove();
@@ -162,12 +175,36 @@ function renderCityTabs() {
         `;
     }).join('');
 
-    container.querySelectorAll('.city-tab').forEach(tab => {
-        tab.addEventListener('click', () => {
-            const index = parseInt(tab.dataset.city);
+}
+
+// The row of cities is in the page before the list is, so one can be picked
+// while the list is still on its way. That choice is shown at once from what
+// the button itself says, and kept for when the list lands.
+function setupCityTabs() {
+    const row = document.querySelector('.city-tabs');
+    if (!row) return;
+    row.addEventListener('click', (event) => {
+        const tab = event.target instanceof Element ? event.target.closest('.city-tab') : null;
+        if (!tab) return;
+        const index = Number(tab.dataset.city);
+        if (citiesData.length > 0) {
             showCity(index);
             rememberCityInUrl();
-        });
+            return;
+        }
+        wantedCity = index;
+        markCityTab(index);
+        const heading = document.getElementById('cityHeading');
+        if (heading) heading.textContent = tab.firstChild.textContent.trim();
+        const count = document.getElementById('cityCount');
+        if (count) count.textContent = tab.querySelector('.city-count')?.textContent || '';
+    });
+}
+
+function markCityTab(index) {
+    document.querySelectorAll('.city-tab').forEach((tab, i) => {
+        tab.classList.toggle('active', i === index);
+        tab.setAttribute('aria-pressed', i === index ? 'true' : 'false');
     });
 }
 
@@ -176,6 +213,8 @@ function rememberCityInUrl() {
     const city = citiesData[currentCity];
     if (!city || !window.history.replaceState) return;
     const url = new URL(window.location.href);
+    // "#foodMap" belongs to the jump just made, not to the city now chosen
+    url.hash = '';
     if (currentCity === 0) {
         url.searchParams.delete('city');
     } else {
@@ -312,11 +351,7 @@ function showCity(index) {
     currentSubcategory = 'all';
     const city = citiesData[index];
 
-    // Update active tab
-    document.querySelectorAll('.city-tab').forEach((tab, i) => {
-        tab.classList.toggle('active', i === index);
-        tab.setAttribute('aria-pressed', i === index ? 'true' : 'false');
-    });
+    markCityTab(index);
 
     // On a phone the cities are one line that scrolls sideways; bring the
     // chosen one into view when it starts outside
@@ -454,6 +489,8 @@ function setupDotMapPointer() {
         const y = (event.clientY - frame.top) * scale;
         let found = null;
         cityDots.forEach((dot, place) => {
+            // A dot the filter has faded is not on the list to be picked
+            if (dot.classList.contains('is-dim')) return;
             const centre = centreOf(dot);
             const distance = Math.hypot(centre.x - x, centre.y - y);
             const limit = Number(dot.getAttribute('r')) + REACH * scale;
@@ -480,6 +517,7 @@ function setupDotMapPointer() {
         const index = nearestPlace(event);
         if (index === null) return;
         pinnedPlace = index;
+        pickedAt = { x: event.clientX, y: event.clientY };
         highlightPlace(index, true);
         const row = rowFor(index);
         if (!row) return;
@@ -530,7 +568,7 @@ function highlightPlace(index, on, { raise = false } = {}) {
     const here = dot ? centreOf(dot) : null;
     const stacked = here ? [...cityDots].filter(([other, otherDot]) => {
         const there = centreOf(otherDot);
-        return other !== place && Math.hypot(there.x - here.x, there.y - here.y) < 1.5;
+        return other !== place && !otherDot.classList.contains('is-dim') && Math.hypot(there.x - here.x, there.y - here.y) < 1.5;
     }).map(([other]) => other.name) : [];
     caption.textContent = [place.name, ...stacked].join(' · ');
 }
@@ -555,8 +593,17 @@ function setupListHover() {
         if (on) highlightPlace(index, true, { raise: true });
         else restoreHighlight();
     };
-    grid.addEventListener('pointerover', handle(true));
-    grid.addEventListener('pointerout', handle(false));
+    // Picking a dot scrolls its row into view, and other rows slide under a
+    // pointer that has not moved. They are not being pointed at.
+    const pointed = (on) => (event) => {
+        if (pickedAt) {
+            if (Math.hypot(event.clientX - pickedAt.x, event.clientY - pickedAt.y) < 2) return;
+            pickedAt = null;
+        }
+        handle(on)(event);
+    };
+    grid.addEventListener('pointerover', pointed(true));
+    grid.addEventListener('pointerout', pointed(false));
     grid.addEventListener('focusin', handle(true));
     grid.addEventListener('focusout', handle(false));
 }

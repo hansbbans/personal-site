@@ -90,7 +90,7 @@
           "subcategory": "Pizza",
           "dateVisited": "",
           "address": "254 S 2nd St, Brooklyn, NY 11211",
-          "dishes": "Burratta Slice",
+          "dishes": "Burrata Slice",
           "lat": 40.7116,
           "lng": -73.9579,
           "yelpRating": 4.6,
@@ -969,7 +969,7 @@
           "googleRating": 4.5
         },
         {
-          "name": "LE HIDE",
+          "name": "Le Hide",
           "legacyCategory": "French",
           "mainCategory": "European",
           "subcategory": "French",
@@ -1013,7 +1013,7 @@
           "googleRating": 4.5
         },
         {
-          "name": "kann",
+          "name": "Kann",
           "legacyCategory": "Haitian",
           "mainCategory": "American",
           "subcategory": "Other American",

@@ -190,6 +190,75 @@ test.describe('Food page list and dot map', () => {
     await expect(page.locator('#cityDotmap circle.dot.is-active')).toHaveCount(1);
   });
 
+  test('a picked dot\'s row stays the lit one when the list slides under a still pointer', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'a finger does not rest on the screen the way a mouse pointer does');
+    // One column: the map is below the list, so picking a dot scrolls a long way
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await page.goto('/food.html');
+    await page.waitForSelector('.food-card');
+    const name = (await page.locator('.food-card-name').nth(12).textContent()).trim();
+    const dot = page.locator('#cityDotmap circle.dot', { has: page.locator('title', { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) }).first();
+    // Away from the middle of the screen, where the row will come to rest
+    await dot.evaluate((el) => window.scrollTo(0, window.scrollY + el.getBoundingClientRect().top - 220));
+    const box = await dot.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    const row = page.locator('.food-card', { has: page.locator('.food-card-name a:focus') });
+    await expect(row.locator('.food-card-name')).toHaveText(name);
+    // Let the scroll finish and the rows settle under the pointer
+    await expect.poll(async () => {
+      const first = await page.evaluate(() => window.scrollY);
+      await page.waitForTimeout(150);
+      return (await page.evaluate(() => window.scrollY)) === first;
+    }).toBe(true);
+    await expect(page.locator('.food-card.is-active')).toHaveCount(1);
+    await expect(page.locator('.food-card.is-active .food-card-name')).toHaveText(name);
+    await expect(page.locator('#cityDotmapCaption')).toContainText(name);
+  });
+
+  test('a dot the filter has faded is not offered as a place to pick', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/food.html');
+    await page.waitForSelector('.food-card');
+    await page.locator('#mainCategoryFilters .category-pill', { hasText: 'European' }).click();
+    const faded = page.locator('#cityDotmap circle.dot.is-dim').first();
+    const box = await faded.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const said = await page.locator('#cityDotmapCaption').textContent();
+    const shown = await page.locator('.food-card-name').allTextContents();
+    // Nothing, or a shown place that happens to sit beside it
+    expect(said === '' || said.split(' · ').every((place) => shown.map((n) => n.trim()).includes(place))).toBe(true);
+    const fadedName = await faded.locator('title').textContent();
+    expect(said.split(' · ')).not.toContain(fadedName);
+  });
+
+  test('a city picked before the list has arrived is the city shown when it does', async ({ page }) => {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await page.route(/data\/food-data\.json/, async (route) => { await held; await route.continue(); });
+    await page.goto('/food.html', { waitUntil: 'domcontentloaded' });
+    await page.locator('.city-tab', { hasText: 'Tokyo' }).click();
+    // The click shows at once, while the list is still on its way
+    await expect(page.locator('#cityHeading')).toHaveText('Tokyo');
+    await expect(page.locator('.city-tab.active')).toContainText('Tokyo');
+    release();
+    await page.waitForSelector('.food-card');
+    await expect(page.locator('#cityHeading')).toHaveText('Tokyo');
+    await expect(page.locator('.city-tab.active')).toContainText('Tokyo');
+    await expect(page.locator('.food-card')).toHaveCount(Number(await page.locator('#cityCount').textContent()));
+    expect(new URL(page.url()).searchParams.get('city')).toBe('Tokyo');
+  });
+
+  test('a link to the map lands on the map, and changing city drops that part of the address', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/food.html#foodMap');
+    await page.waitForSelector('.food-card');
+    await expect(page.locator('#foodMap')).toBeInViewport();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator('.city-tab', { hasText: 'Paris' }).click();
+    expect(new URL(page.url()).hash).toBe('');
+    expect(new URL(page.url()).searchParams.get('city')).toBe('Paris');
+  });
+
   test('pointing at any dot names the place that dot stands for', async ({ page }) => {
     // NYC is the dense one: dots overlap, and each used to answer for its neighbours
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -261,6 +330,9 @@ test.describe('Food page list and dot map', () => {
     await expect(page.locator('#foodGrid')).toContainText('The list didn’t load.');
     await expect(page.locator('#foodLoading')).toHaveCount(0);
     await expect(page.locator('.food-map')).toBeHidden();
+    // Nor a row of cities that could not show anything
+    await expect(page.locator('.city-tabs')).toBeHidden();
+    await expect(page.locator('.page-head p.answer')).toBeHidden();
   });
 
   test('a place far outside its city is left off the map and named in the note', async ({ page }) => {
@@ -449,6 +521,20 @@ test.describe('Books page', () => {
   });
 });
 
+test.describe('A list that never arrives', () => {
+  for (const [path, grid] of [['/gear.html', '#gearGrid'], ['/books.html', 'main']]) {
+    test(`${path} stops waiting and says so`, async ({ page }) => {
+      await page.clock.install();
+      await page.route(/sheets\.googleapis\.com/, () => {});
+      await page.goto(path);
+      await expect(page.locator(grid)).toContainText('Loading');
+      await page.clock.fastForward(20000);
+      await expect(page.locator(grid)).toContainText('The list didn’t load.');
+      await expect(page.locator(grid)).not.toContainText('Loading');
+    });
+  }
+});
+
 test.describe('Photos page', () => {
   test('the enlarged photo says where and when it was taken', async ({ page }) => {
     await page.goto('/photos.html');
@@ -569,6 +655,19 @@ test.describe('Photos page', () => {
     expect(withoutFonts).toEqual(withFonts);
   });
 
+  test('on a short screen the caption sits under the photo, not across it', async ({ page }) => {
+    for (const size of [{ width: 844, height: 390 }, { width: 1280, height: 500 }, { width: 568, height: 320 }]) {
+      await page.setViewportSize(size);
+      await page.goto('/photos.html');
+      await page.locator('.photo-item').first().click();
+      await expect(page.locator('#lightbox')).toHaveClass(/active/);
+      await expect(page.locator('#lightbox-caption')).not.toBeEmpty();
+      const photo = await page.locator('#lightbox-img').boundingBox();
+      const caption = await page.locator('#lightbox-caption').boundingBox();
+      expect(Math.round(photo.y + photo.height), `${size.width} by ${size.height}`).toBeLessThanOrEqual(Math.round(caption.y));
+    }
+  });
+
   test('photos run newest first', async ({ page }) => {
     await page.goto('/photos.html');
     const years = (await page.locator('.photo-item .photo-year').allTextContents()).map(Number);
@@ -627,6 +726,21 @@ test.describe('Dark mode switch', () => {
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
     expect(await bar()).toEqual(['#fcfcfa']);
+  });
+});
+
+test.describe('With scripts turned off', () => {
+  test('the pages that draw their lists say so instead of loading for good', async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    for (const path of ['/food.html', '/gear.html', '/books.html']) {
+      await page.goto(path);
+      // The test tool leaves <noscript> out of a page's text, so look at the note itself
+      await expect(page.locator('main noscript .list-message')).toBeVisible();
+      await expect(page.locator('.loading-message')).toBeHidden();
+      await expect(page.locator('.footer')).toContainText(/\u00a9 \d{4}/);
+    }
+    await context.close();
   });
 });
 

@@ -482,6 +482,7 @@ button { cursor: pointer; }
 /* Straight under a page's question, either one sits under the rule its list would have */
 main > .loading-message,
 main > .list-message,
+main > noscript > .list-message,
 #gearGrid > .loading-message,
 #gearGrid > .list-message {
     padding-top: 1.5rem;
@@ -751,7 +752,8 @@ main > .list-message,
     color: #e7eaff;
     /* The most room a photo may take */
     --fit-w: min(92vw, 100vw - 9rem);
-    --fit-h: 86vh;
+    /* Never so tall that the caption underneath has nowhere to go */
+    --fit-h: min(86vh, 100vh - 5.5rem);
 }
 .lightbox.active { display: flex; }
 
@@ -823,7 +825,7 @@ main > .list-message,
 .lightbox :focus-visible { outline-color: #aab7ff; }
 
 @media (max-width: 640px) {
-    .lightbox { --fit-w: 100vw; --fit-h: 76vh; }
+    .lightbox { --fit-w: 100vw; --fit-h: min(76vh, 100vh - 5.5rem); }
     .lightbox-nav { top: auto; bottom: 0.25rem; transform: none; padding: 0.75rem 1.25rem; font-size: 2.25rem; }
 }
 
