@@ -1,5 +1,4 @@
 // Gear Page Script
-const GOOGLE_SHEETS_API_KEY = SITE_CONFIG.googleSheetsApiKey;
 const GEAR_SPREADSHEET_ID = SITE_CONFIG.spreadsheets.gear;
 
 let gearData = [];
@@ -10,14 +9,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 async function loadGearData() {
     try {
-        const dataUrl = `https://sheets.googleapis.com/v4/spreadsheets/${GEAR_SPREADSHEET_ID}/values/Sheet1?key=${GOOGLE_SHEETS_API_KEY}`;
-        const response = await fetch(dataUrl);
-        const data = await response.json();
-        // Sheets API errors (bad key, quota) come back as JSON with no values
-        if (!response.ok || data.error) {
-            throw new Error(data.error?.message || `HTTP ${response.status}`);
-        }
-        gearData = parseGearData(data.values);
+        gearData = parseGearData(await fetchSheet(GEAR_SPREADSHEET_ID));
         renderGear();
     } catch (error) {
         console.error('Error loading gear:', error);

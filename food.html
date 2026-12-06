@@ -31,6 +31,8 @@
     <link rel="preload" href="fonts/libre-franklin-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="css/style.css?v=20261205">
     <link rel="stylesheet" href="css/food.css?v=20261205">
+    <!-- With scripts turned off the list never arrives; say so instead of "Loading" -->
+    <noscript><style>.loading-message, .food-map, .page-head .answer { display: none; }</style></noscript>
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -99,6 +101,7 @@
         <div class="food-layout">
             <section class="food-list" aria-label="Restaurants">
                 <p class="loading-message" id="foodLoading">Loading restaurants&hellip;</p>
+                <noscript><p class="list-message">The list is drawn by a script, and scripts are turned off in this browser.</p></noscript>
                 <div class="category-filters" id="mainCategoryFilters" hidden></div>
                 <div class="category-filters subcategory-filters hidden" id="subcategoryFilters"></div>
                 <p class="food-stats" id="foodStats" hidden></p>
@@ -132,7 +135,7 @@
             <div class="footer-inner">
                 <p>Hans Cho, New York. <a href="mailto:hans.cho@gmail.com">hans.cho@gmail.com</a></p>
                 <p>Set in Besley and Libre Franklin.</p>
-                <p>&copy; <span class="js-year"></span></p>
+                <p>&copy; <span class="js-year">2026</span></p>
             </div>
         </div>
     </footer>

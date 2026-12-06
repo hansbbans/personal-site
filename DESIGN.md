@@ -104,8 +104,11 @@ One thing moves. On the food page, changing city sends each dot from the
 nearest dot of the city just left to its own place, in under a second: the
 same ink, rearranged. Favorites travel to favorites. A dot the new city has
 no use for fades where it stands, and one it has to add fades in. It is
-skipped when the visitor has asked for reduced motion. Nothing else on the
-site animates.
+skipped when the visitor has asked for reduced motion.
+
+Two quiet fades sit beside it: one page cross-fades into the next where the
+browser can do that, and the phone menu fades in. Nothing else on the site
+animates.
 
 ## What to keep out
 

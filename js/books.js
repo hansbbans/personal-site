@@ -1,5 +1,4 @@
 // Books page: every book as its cover, with the title and author underneath
-const GOOGLE_SHEETS_API_KEY = SITE_CONFIG.googleSheetsApiKey;
 const BOOKS_SPREADSHEET_ID = SITE_CONFIG.spreadsheets.books;
 const BooksCategoryFilterUtils = window.CategoryFilterUtils || {
     buildCategoryCounts(items, categorySelector) {
@@ -37,15 +36,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // Load data from Google Sheets
 async function loadBooksData() {
     try {
-        const dataUrl = `https://sheets.googleapis.com/v4/spreadsheets/${BOOKS_SPREADSHEET_ID}/values/Sheet1?key=${GOOGLE_SHEETS_API_KEY}`;
-        const response = await fetch(dataUrl);
-        const data = await response.json();
-        // Sheets API errors (bad key, quota) come back as JSON with no values
-        if (!response.ok || data.error) {
-            throw new Error(data.error?.message || `HTTP ${response.status}`);
-        }
-
-        booksData = parseBookData(data.values);
+        booksData = parseBookData(await fetchSheet(BOOKS_SPREADSHEET_ID));
 
         renderCategoryFilters();
         renderBooks();
