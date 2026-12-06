@@ -240,10 +240,13 @@ test.describe('Food page list and dot map', () => {
     // The click shows at once, while the list is still on its way
     await expect(page.locator('#cityHeading')).toHaveText('Tokyo');
     await expect(page.locator('.city-tab.active')).toContainText('Tokyo');
+    await page.locator('.city-tab', { hasText: 'Tokyo' }).focus();
     release();
     await page.waitForSelector('.food-card');
     await expect(page.locator('#cityHeading')).toHaveText('Tokyo');
     await expect(page.locator('.city-tab.active')).toContainText('Tokyo');
+    // The buttons were drawn again; the keyboard is still on the one picked
+    await expect(page.locator('.city-tab.active')).toBeFocused();
     await expect(page.locator('.food-card')).toHaveCount(Number(await page.locator('#cityCount').textContent()));
     expect(new URL(page.url()).searchParams.get('city')).toBe('Tokyo');
   });
@@ -253,6 +256,14 @@ test.describe('Food page list and dot map', () => {
     await page.goto('/food.html#foodMap');
     await page.waitForSelector('.food-card');
     await expect(page.locator('#foodMap')).toBeInViewport();
+    // Having scrolled back up the list, a reload must not throw the reader
+    // down to the map again
+    await page.evaluate(() => window.scrollTo(0, 900));
+    await page.waitForTimeout(400);
+    await page.reload();
+    await page.waitForSelector('.food-card');
+    await page.waitForTimeout(600);
+    await expect(page.locator('#foodMap')).not.toBeInViewport();
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.locator('.city-tab', { hasText: 'Paris' }).click();
     expect(new URL(page.url()).hash).toBe('');
@@ -316,6 +327,18 @@ test.describe('Food page list and dot map', () => {
       return tab.left >= 0 && tab.right <= window.innerWidth;
     });
     expect(visible).toBe(true);
+    // Nor is a chosen city left under the fade at the row's end: Los Angeles
+    // is the one that used to stop half inside it
+    await page.goto('/food.html?city=Los%20Angeles');
+    await page.waitForSelector('.food-card');
+    const clear = await row.evaluate((el) => {
+      const tab = el.querySelector('.city-tab.active').getBoundingClientRect();
+      const fade = parseFloat(getComputedStyle(el).paddingRight);
+      return tab.right <= el.getBoundingClientRect().right - fade + 1;
+    });
+    expect(clear).toBe(true);
+    await page.goto('/food.html?city=Toronto');
+    await page.waitForSelector('.food-card');
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     // The row fades out at its right edge, which says there are more cities that way
     const fade = await row.evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage);
