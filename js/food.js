@@ -122,6 +122,7 @@ async function loadRestaurantData() {
     } finally {
         // The list, or the reason there is none, takes the loading line's place
         document.getElementById('foodLoading')?.remove();
+        window.HoldPlace?.release();
     }
 }
 
@@ -696,6 +697,10 @@ function renderRow(r, index, groupTitle) {
         ...highlights
     ].filter(Boolean).join('');
 
+    // Under a heading a name is the next level down; in a plain list it
+    // comes straight after the page's question
+    const level = groupTitle ? 'h3' : 'h2';
+
     return `
         <li class="food-card ${r.isHansFavorite ? 'is-favorite' : ''}"
             data-place="${index}"
@@ -703,9 +708,9 @@ function renderRow(r, index, groupTitle) {
             data-subcategory="${escapeHtml(r.subcategory || '')}"
             data-rating="${r.googleRating || 0}">
             <div class="food-card-body">
-                <h3 class="food-card-name">${mapsLink
+                <${level} class="food-card-name">${mapsLink
                     ? `<a href="${escapeHtml(mapsLink)}" target="_blank" rel="noopener">${name}</a>`
-                    : name}</h3>
+                    : name}</${level}>
                 ${dishes}
                 ${details ? `<p class="food-card-meta">${details}</p>` : ''}
             </div>

@@ -46,6 +46,7 @@ async function loadBooksData() {
     } finally {
         // The shelf, or the reason there is none, takes the loading line's place
         document.getElementById('booksLoading')?.remove();
+        window.HoldPlace?.release();
     }
 }
 
