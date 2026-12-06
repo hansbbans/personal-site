@@ -18,7 +18,7 @@ let raisedDot = null; // the dot lifted above its neighbours, and where it belon
 let pinnedPlace = null; // the place last picked on the map; it stays lit until another is pointed at
 let commonFamily = null; // the family most of the list on screen belongs to, if there is one
 let pickedAt = null; // where the pointer was when a dot was picked, until it moves from there
-let wantedCity = null; // a city picked before the list had arrived
+let wantedCity = null; // the name of a city picked before the list had arrived
 
 // Map legacy category to new hierarchical system
 function mapCategory(legacyCategory) {
@@ -101,17 +101,20 @@ async function loadRestaurantData() {
         citiesData = sortCities(data.cities);
 
         renderCityTabs();
-        if (wantedCity !== null && citiesData[wantedCity]) {
-            showCity(wantedCity);
+        const wanted = wantedCity === null ? -1 : citiesData.findIndex((city) => city.name === wantedCity);
+        if (wanted !== -1) {
+            showCity(wanted);
             rememberCityInUrl();
         } else {
             showCity(cityIndexFromUrl());
         }
         document.querySelector('.map-jump').hidden = false;
         // A link to a part of the page (the map) was followed before that part
-        // had its place; go there now that the list above it is in
+        // had its place; go there now that the list above it is in. On a
+        // reload or a step back the browser puts the page where it was instead.
+        const arrival = performance.getEntriesByType('navigation')[0]?.type;
         const target = window.location.hash ? document.getElementById(window.location.hash.slice(1)) : null;
-        if (target) target.scrollIntoView();
+        if (target && arrival !== 'reload' && arrival !== 'back_forward') target.scrollIntoView();
     } catch (error) {
         console.error('Error loading restaurant data:', error);
         document.getElementById('foodGrid').innerHTML =
@@ -165,6 +168,9 @@ function parseRestaurantData(values) {
 // Render city tabs
 function renderCityTabs() {
     const container = document.querySelector('.city-tabs');
+    // The buttons are about to be drawn again; whoever is on one with the
+    // keyboard should still be on it afterwards
+    const focused = container.contains(document.activeElement) ? document.activeElement.closest('.city-tab')?.dataset.city : null;
     container.innerHTML = citiesData.map((city, i) => {
         const isHomeBase = city.name === HOME_CITY;
         const recCount = city.restaurants?.length || 0;
@@ -175,7 +181,7 @@ function renderCityTabs() {
             </button>
         `;
     }).join('');
-
+    if (focused != null) container.querySelector(`.city-tab[data-city="${focused}"]`)?.focus({ preventScroll: true });
 }
 
 // The row of cities is in the page before the list is, so one can be picked
@@ -193,10 +199,12 @@ function setupCityTabs() {
             rememberCityInUrl();
             return;
         }
-        wantedCity = index;
+        // By name: the buttons in the page and the list on its way may not
+        // agree on the order
+        wantedCity = tab.firstChild.textContent.trim();
         markCityTab(index);
         const heading = document.getElementById('cityHeading');
-        if (heading) heading.textContent = tab.firstChild.textContent.trim();
+        if (heading) heading.textContent = wantedCity;
         const count = document.getElementById('cityCount');
         if (count) count.textContent = tab.querySelector('.city-count')?.textContent || '';
     });
@@ -361,7 +369,10 @@ function showCity(index) {
     if (chosen) {
         const row = tabRow.getBoundingClientRect();
         const tab = chosen.getBoundingClientRect();
-        if (tab.left < row.left || tab.right > row.right) tabRow.scrollLeft += tab.left - row.left - 24;
+        // The row fades out over the room kept at its end; a city under the
+        // fade is as good as out of view
+        const fade = parseFloat(getComputedStyle(tabRow).paddingRight) || 0;
+        if (tab.left < row.left || tab.right > row.right - fade) tabRow.scrollLeft += tab.left - row.left - 24;
     }
 
     // The question at the top of the page names the city
