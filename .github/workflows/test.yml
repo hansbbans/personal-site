@@ -141,11 +141,14 @@ jobs:
         run: node tests/setup/validate-food-data.js
 
       # The city buttons, counts and year buttons are also written into the
-      # pages (scripts/sync-static.js). A page left behind still corrects
-      # itself in the browser, so this warns rather than fails.
-      - name: Check the pages match their data
+      # pages, and each stylesheet and script address ends in a stamp of the
+      # file's contents (scripts/sync-static.js). A page left behind still
+      # works: its data corrects itself in the browser, and an old stamp only
+      # means visitors keep the old file for up to four hours. So this warns
+      # rather than fails.
+      - name: Check the pages match their data, stylesheets and scripts
         run: |
-          node scripts/sync-static.js --check || echo "::warning title=Pages out of step with their data::Run 'npm run sync' and commit the result."
+          node scripts/sync-static.js --check || echo "::warning title=Pages out of step::A page no longer matches its data, or a stylesheet or script changed without its stamp. Run 'npm run sync' and commit the result."
 
   # ==========================================
   # 6. Screenshot Diff Testing (NEW)

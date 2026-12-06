@@ -1,15 +1,18 @@
 // scripts/sync-static.js writes data into the pages so they are right on the
-// first paint. These fail when a page has fallen out of step with its data.
+// first paint, and ends the address of each stylesheet and script with a
+// stamp of its contents. These fail when a page has fallen out of step with
+// its data, or still carries the stamp of a file that has since changed.
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { syncFood, syncHome, syncPhotos, pages } = require('../../scripts/sync-static');
+const os = require('os');
+const { syncFood, syncHome, syncPhotos, stampAssets, stampOf, pages } = require('../../scripts/sync-static');
 const { sortCities } = require('../../js/cities.js');
 
 const root = path.join(__dirname, '../..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
-test.each(pages(root))('%s is in step with its data (if not, run: npm run sync)', (file, sync) => {
+test.each(pages(root))('%s is in step with its data, stylesheets and scripts (if not, run: npm run sync)', (file, sync) => {
   const html = read(file);
   expect(sync(html) === html).toBe(true);
 });
@@ -19,6 +22,46 @@ test('the command-line check agrees, and changes nothing', () => {
   const said = execFileSync('node', [path.join(root, 'scripts/sync-static.js'), '--check'], { encoding: 'utf8' });
   expect(said).not.toContain('out of step');
   expect(pages(root).map(([file]) => read(file))).toEqual(before);
+});
+
+describe('the stamp on a stylesheet or script address', () => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'stamps-'));
+  fs.mkdirSync(path.join(site, 'css'));
+  fs.mkdirSync(path.join(site, 'js'));
+  const write = (file, text) => fs.writeFileSync(path.join(site, file), text);
+  afterAll(() => fs.rmSync(site, { recursive: true, force: true }));
+
+  test('changes when the file does, and only then', () => {
+    write('css/a.css', 'p { color: red; }');
+    const page = '<link rel="stylesheet" href="css/a.css?v=20261205">';
+    const first = stampAssets(page, site);
+    expect(first).toBe(`<link rel="stylesheet" href="css/a.css?v=${stampOf(path.join(site, 'css/a.css'))}">`);
+    expect(stampAssets(first, site)).toBe(first);
+    write('css/a.css', 'p { color: blue; }');
+    expect(stampAssets(first, site)).not.toBe(first);
+  });
+
+  test('is added where there was none, and survives a leading slash', () => {
+    write('js/b.js', 'let b;');
+    const stamp = stampOf(path.join(site, 'js/b.js'));
+    expect(stampAssets('<script src="js/b.js"></script><script src="/js/b.js?v=old"></script>', site))
+      .toBe(`<script src="js/b.js?v=${stamp}"></script><script src="/js/b.js?v=${stamp}"></script>`);
+  });
+
+  test('leaves other hosts and missing files alone', () => {
+    const page = '<script src="https://maps.googleapis.com/maps/api/js?key=k&callback=initMap"></script><script src="js/gone.js?v=1"></script><a href="food.html?city=Tokyo">Tokyo</a>';
+    expect(stampAssets(page, site)).toBe(page);
+  });
+
+  test('every page of the site asks for every stylesheet and script by its stamp', () => {
+    for (const [file] of pages(root)) {
+      const asked = [...read(file).matchAll(/(?:href|src)="\/?((?:css|js)\/[^"?]+)(?:\?v=([^"]*))?"/g)];
+      expect(asked.length).toBeGreaterThan(0);
+      for (const [, asset, stamp] of asked) {
+        expect(`${file} ${asset} ${stamp}`).toBe(`${file} ${asset} ${stampOf(path.join(root, asset))}`);
+      }
+    }
+  });
 });
 
 describe('the order of the cities', () => {
