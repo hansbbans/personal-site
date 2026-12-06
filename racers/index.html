@@ -7,9 +7,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#1a1220">
 <title>Vroom Valley Grand Prix</title>
-<link rel="stylesheet" href="build-6f5d83f/style.css">
+<link rel="stylesheet" href="build-8e2f4ca/style.css">
 <script type="importmap">
-{ "imports": { "three": "./build-6f5d83f/lib/three/core/three.module.js", "three/addons/": "./build-6f5d83f/lib/three/examples/jsm/" } }
+{ "imports": { "three": "./build-8e2f4ca/lib/three/core/three.module.js", "three/addons/": "./build-8e2f4ca/lib/three/examples/jsm/" } }
 </script>
 </head>
 <body>
@@ -43,6 +43,7 @@
 
 <div id="hud" class="hidden">
   <div id="place"><span id="placeNum">1</span><sup id="placeSuf">st</sup></div>
+  <div id="cupChip" class="hidden" aria-label="Johan Cup race">🏆 RACE <b id="cupNo">1</b><i>/</i><span id="cupOf">5</span></div>
   <div id="lap">LAP <b id="lapNum">1</b><i>/</i><span id="lapTotal">2</span></div>
   <div id="speedo">
     <div class="bar"><div id="speedFill"></div></div>
@@ -68,15 +69,31 @@
   <div class="fin-head">
     <div class="fin-top">You finished</div>
     <div class="fin-row"><span id="finMedal">🏆</span><span id="finPlace">1st!</span></div>
+    <div id="finPts" class="hidden"></div>
   </div>
+  <div id="board" class="hidden" aria-label="Johan Cup points"></div>
   <div class="fin-btns">
     <button id="again" class="bigbtn">Race Again</button>
     <button id="pick" class="smallbtn">Pick a Racer</button>
   </div>
 </div>
 
+<div id="cupScreen" class="screen hidden">
+  <div class="cup-head">
+    <div class="logo cuplogo">THE JOHAN CUP<span id="cupSub">AND THE WINNER IS…</span></div>
+    <div id="cupWinner"></div>
+  </div>
+  <div class="cup-foot">
+    <div id="cupYou"></div>
+    <div class="fin-btns" id="cupBtns">
+      <button id="cupAgain" class="bigbtn">Race the Cup Again</button>
+      <button id="cupPick" class="smallbtn">Pick a Racer</button>
+    </div>
+  </div>
+</div>
+
 <button id="view" aria-label="Race through the car’s eyes">🚗</button>
 <button id="mute" aria-label="Sound on or off">🔊</button>
-<script type="module" src="build-6f5d83f/src/main.js"></script>
+<script type="module" src="build-8e2f4ca/src/main.js"></script>
 </body>
 </html>
