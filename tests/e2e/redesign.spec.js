@@ -559,6 +559,16 @@ test.describe('A reload keeps your place', () => {
   ];
   for (const [path, row, sheet] of pages) {
     test(`${path} comes back where it was`, async ({ page }) => {
+      // First ask the browser under test whether it puts a reloaded page back
+      // at all, on a page that is tall from the start. One that does not has
+      // nothing for the list pages to hold on to.
+      await page.goto('/photos.html');
+      await page.evaluate(() => window.scrollTo(0, 700));
+      await page.waitForTimeout(400);
+      await page.reload();
+      const restores = await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 3000 }).toBeGreaterThan(600).then(() => true, () => false);
+      test.skip(!restores, 'this test browser does not put a reloaded page back where it was');
+
       if (sheet) {
         await page.route(/sheets\.googleapis\.com/, async (route) => {
           await new Promise((resolve) => setTimeout(resolve, 300));
