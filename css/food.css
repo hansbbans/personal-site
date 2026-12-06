@@ -126,8 +126,8 @@
     color: var(--ink);
     text-decoration: underline;
     text-decoration-thickness: 1px;
-    text-underline-offset: 0.2em;
-    text-decoration-color: var(--rule);
+    text-underline-offset: 0.18em;
+    text-decoration-color: var(--soft);
 }
 .food-card-name a:hover {
     color: var(--red);
@@ -148,7 +148,7 @@
 
 /* What to order, set the way a map sets the names of rivers */
 .food-card-dishes {
-    display: inline;
+    display: inline-block;
     margin-left: 0.5rem;
     font-family: var(--display);
     font-style: italic;
@@ -219,12 +219,17 @@
     aspect-ratio: 1;
     border: 1px solid var(--rule);
 }
-/* An unseen stroke makes each dot easier to point at or tap */
+/* The map as a whole listens for the pointer and picks the nearest dot
+   (js/food.js); a dot answering for itself gets it wrong where dots overlap */
 .dotmap .dot {
-    cursor: pointer;
+    pointer-events: none;
     stroke: transparent;
     stroke-width: 16;
 }
+.dotmap.is-near-dot { cursor: pointer; }
+/* A dot of the city just left, fading where it stood */
+.dot-ghost { fill: var(--blue); pointer-events: none; }
+.dot-ghost.is-favorite { fill: var(--red); }
 /* The place being pointed at gets a halo in its own ink */
 .dotmap .dot.is-active {
     stroke: var(--blue);
@@ -307,9 +312,13 @@
         flex-wrap: nowrap;
         gap: 0 1.15rem;
         margin-right: calc(-1 * var(--gutter));
-        padding-right: var(--gutter);
         overflow-x: auto;
         scrollbar-width: none;
+        /* The last city in view fades out, which says there are more; the
+           room at the end lets the very last one scroll clear of the fade */
+        padding-right: 3.5rem;
+        -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 3.5rem), transparent);
+        mask-image: linear-gradient(to right, #000 calc(100% - 3.5rem), transparent);
     }
     .city-tabs::-webkit-scrollbar { display: none; }
     .city-tab { flex: none; font-size: 1rem; }

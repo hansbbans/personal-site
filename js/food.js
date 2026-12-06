@@ -15,6 +15,8 @@ let placeIndex = new Map(); // restaurant -> where it comes in its city's list
 let cityDots = new Map(); // restaurant -> its dot on the dot map
 let cityAway = new Set(); // restaurants too far from the city to be on its map
 let raisedDot = null; // the dot lifted above its neighbours, and where it belongs
+let pinnedPlace = null; // the place last picked on the map; it stays lit until another is pointed at
+let commonFamily = null; // the family most of the list on screen belongs to, if there is one
 
 // Map legacy category to new hierarchical system
 function mapCategory(legacyCategory) {
@@ -47,6 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
     loadRestaurantData();
     setupMapToggle();
     setupListHover();
+    setupDotMapPointer();
 });
 
 // Street map toggle
@@ -186,6 +189,8 @@ function rememberCityInUrl() {
 const MIN_PLACES_TO_FILTER = 12;
 // Headings are only worth their space when they gather a few places each
 const MIN_AVERAGE_GROUP = 3;
+// The share of a city's places in one family at which that family stops being worth a heading
+const MOSTLY_ONE_KIND = 0.7;
 
 function renderMainCategoryFilters() {
     const container = document.getElementById('mainCategoryFilters');
@@ -350,7 +355,7 @@ function renderDotMap() {
 
     const places = city.restaurants || [];
     // Where the dots of the city being left were, for moveDots() below
-    const before = [...cityDots.values()].map((dot) => ({ x: Number(dot.getAttribute('cx')), y: Number(dot.getAttribute('cy')) }));
+    const before = [...cityDots.values()].map((dot) => ({ ...centreOf(dot), red: dot.classList.contains('dot-favorite') }));
     // Drawn at the size it is shown, so the scale bar's lettering stays legible
     const size = Math.max(240, Math.round(container.clientWidth) || 480);
     const drawn = DotMap.render(container, places, {
@@ -362,20 +367,8 @@ function renderDotMap() {
     cityDots = drawn.dots;
     cityAway = new Set(drawn.away.map(({ place }) => place));
     raisedDot = null;
+    pinnedPlace = null;
     moveDots(before);
-
-    cityDots.forEach((dot, place) => {
-        const index = placeIndex.get(place);
-        dot.addEventListener('pointerenter', () => highlightPlace(index, true));
-        dot.addEventListener('pointerleave', () => highlightPlace(index, false));
-        dot.addEventListener('click', () => {
-            const row = rowFor(index);
-            if (!row) return;
-            highlightPlace(index, true);
-            row.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-            row.querySelector('a')?.focus({ preventScroll: true });
-        });
-    });
 
     if (note) {
         const sentences = [`Every dot is a place on the list, drawn where it sits in ${city.name}.`];
@@ -387,27 +380,111 @@ function renderDotMap() {
     }
 }
 
+function centreOf(dot) {
+    return { x: Number(dot.getAttribute('cx')), y: Number(dot.getAttribute('cy')) };
+}
+
 // Changing city, the same ink rearranges itself: each dot of the new city
 // starts from the nearest dot of the city just left and travels to its own
-// place. A city with more places than the last one fades the extra dots in.
+// place, red from red where it can. Dots the new city has no use for fade
+// where they stand; dots it has to add fade in once the rest have arrived.
 function moveDots(before) {
-    if (before.length === 0 || prefersReducedMotion()) return;
+    const svg = document.querySelector('#cityDotmap svg');
+    if (!svg || before.length === 0 || prefersReducedMotion() || typeof svg.animate !== 'function') return;
+
+    const travel = { duration: 700, easing: 'cubic-bezier(0.6, 0, 0.3, 1)' };
     const free = [...before];
-    const timing = { duration: 520, easing: 'cubic-bezier(0.3, 0.7, 0.2, 1)' };
-    cityDots.forEach((dot) => {
-        if (typeof dot.animate !== 'function') return;
-        if (free.length === 0) {
-            dot.animate([{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }], timing);
+    const takeNearest = (to, candidates) => {
+        let nearest = null;
+        candidates.forEach((spot) => {
+            if (!nearest || Math.hypot(spot.x - to.x, spot.y - to.y) < Math.hypot(nearest.x - to.x, nearest.y - to.y)) nearest = spot;
+        });
+        if (nearest) free.splice(free.indexOf(nearest), 1);
+        return nearest;
+    };
+
+    // Favorites choose first, so the red ink is still there for them
+    const dots = [...cityDots.values()];
+    const starts = new Map();
+    dots.filter((dot) => dot.classList.contains('dot-favorite'))
+        .forEach((dot) => starts.set(dot, takeNearest(centreOf(dot), free.filter((spot) => spot.red))));
+    dots.forEach((dot) => {
+        if (!starts.get(dot)) starts.set(dot, takeNearest(centreOf(dot), free));
+    });
+
+    dots.forEach((dot) => {
+        const from = starts.get(dot);
+        if (!from) {
+            dot.animate([{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }], travel);
             return;
         }
-        const x = Number(dot.getAttribute('cx'));
-        const y = Number(dot.getAttribute('cy'));
-        let nearest = 0;
-        free.forEach((spot, i) => {
-            if (Math.hypot(spot.x - x, spot.y - y) < Math.hypot(free[nearest].x - x, free[nearest].y - y)) nearest = i;
+        const to = centreOf(dot);
+        dot.animate([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: 'translate(0, 0)' }], travel);
+    });
+
+    // What is left over was the old city's alone
+    const firstDot = svg.querySelector('.dot');
+    free.forEach((spot) => {
+        const ghost = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        ghost.setAttribute('class', spot.red ? 'dot-ghost is-favorite' : 'dot-ghost');
+        ghost.setAttribute('cx', spot.x);
+        ghost.setAttribute('cy', spot.y);
+        ghost.setAttribute('r', dots[0]?.getAttribute('r') || 5);
+        svg.insertBefore(ghost, firstDot);
+        ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: 'ease-out', fill: 'forwards' })
+            .finished.then(() => ghost.remove(), () => ghost.remove());
+    });
+}
+
+// Dots sit on top of one another where a city is dense, so asking each dot
+// whether it was the one hit names the wrong place. One handler for the
+// whole map finds the dot whose centre is nearest the pointer instead.
+function setupDotMapPointer() {
+    const container = document.getElementById('cityDotmap');
+    if (!container) return;
+
+    // How far from a dot's edge still counts, in pixels
+    const REACH = 10;
+    const nearestPlace = (event) => {
+        const svg = container.querySelector('svg');
+        if (!svg) return null;
+        const frame = svg.getBoundingClientRect();
+        const scale = svg.viewBox.baseVal.width / frame.width;
+        const x = (event.clientX - frame.left) * scale;
+        const y = (event.clientY - frame.top) * scale;
+        let found = null;
+        cityDots.forEach((dot, place) => {
+            const centre = centreOf(dot);
+            const distance = Math.hypot(centre.x - x, centre.y - y);
+            const limit = Number(dot.getAttribute('r')) + REACH * scale;
+            if (distance <= limit && (!found || distance < found.distance)) found = { place, distance };
         });
-        const [start] = free.splice(nearest, 1);
-        dot.animate([{ transform: `translate(${start.x - x}px, ${start.y - y}px)` }, { transform: 'translate(0, 0)' }], timing);
+        return found ? placeIndex.get(found.place) : null;
+    };
+
+    let pointedAt = null;
+    container.addEventListener('pointermove', (event) => {
+        const index = nearestPlace(event);
+        container.classList.toggle('is-near-dot', index !== null);
+        if (index === pointedAt) return;
+        pointedAt = index;
+        if (index === null) restoreHighlight();
+        else highlightPlace(index, true);
+    });
+    container.addEventListener('pointerleave', () => {
+        pointedAt = null;
+        container.classList.remove('is-near-dot');
+        restoreHighlight();
+    });
+    container.addEventListener('click', (event) => {
+        const index = nearestPlace(event);
+        if (index === null) return;
+        pinnedPlace = index;
+        highlightPlace(index, true);
+        const row = rowFor(index);
+        if (!row) return;
+        row.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+        row.querySelector('a')?.focus({ preventScroll: true });
     });
 }
 
@@ -444,7 +521,24 @@ function highlightPlace(index, on, { raise = false } = {}) {
         }
     }
     const caption = document.getElementById('cityDotmapCaption');
-    if (caption) caption.textContent = on && place ? place.name : '';
+    if (!caption) return;
+    if (!on || !place) {
+        caption.textContent = '';
+        return;
+    }
+    // Places at one address share a dot's worth of map; name them all
+    const here = dot ? centreOf(dot) : null;
+    const stacked = here ? [...cityDots].filter(([other, otherDot]) => {
+        const there = centreOf(otherDot);
+        return other !== place && Math.hypot(there.x - here.x, there.y - here.y) < 1.5;
+    }).map(([other]) => other.name) : [];
+    caption.textContent = [place.name, ...stacked].join(' · ');
+}
+
+// Back to the place picked on the map, or to nothing lit
+function restoreHighlight() {
+    if (pinnedPlace !== null && rowFor(pinnedPlace)) highlightPlace(pinnedPlace, true);
+    else highlightPlace(null, false);
 }
 
 // Pointing at (or tabbing to) a row lights up its dot
@@ -457,7 +551,9 @@ function setupListHover() {
     };
     const handle = (on) => (event) => {
         const index = indexOf(event.target);
-        if (index !== null) highlightPlace(index, on, { raise: true });
+        if (index === null) return;
+        if (on) highlightPlace(index, true, { raise: true });
+        else restoreHighlight();
     };
     grid.addEventListener('pointerover', handle(true));
     grid.addEventListener('pointerout', handle(false));
@@ -486,9 +582,12 @@ function groupNearby(restaurants) {
     const order = currentMainCategory === 'all' ? Object.keys(FOOD_CATEGORIES) : [];
 
     // A handful of places under almost as many headings reads worse than one
-    // plain list with the cuisine beside each name
+    // plain list with the cuisine beside each name. So does nearly a whole
+    // city under one heading: "Asian" over a list of places in Tokyo.
     const kinds = new Set(restaurants.map(keyOf)).size;
-    if (currentMainCategory === 'all' && restaurants.length / kinds < MIN_AVERAGE_GROUP) {
+    const sizes = restaurants.reduce((count, r) => count.set(keyOf(r), (count.get(keyOf(r)) || 0) + 1), new Map());
+    const mostlyOneKind = Math.max(0, ...sizes.values()) / restaurants.length >= MOSTLY_ONE_KIND;
+    if (currentMainCategory === 'all' && (restaurants.length / kinds < MIN_AVERAGE_GROUP || mostlyOneKind)) {
         const rank = (r) => { const i = order.indexOf(keyOf(r)); return i === -1 ? 99 : i; };
         return [{ title: null, items: [...restaurants].sort((a, b) => rank(a) - rank(b)) }];
     }
@@ -521,7 +620,9 @@ function groupNearby(restaurants) {
 // The cuisine is only worth showing when the heading or the filter doesn't already say it
 function cuisineBeside(r, groupTitle) {
     const cuisine = cuisineLabel(r) || '';
-    const said = [groupTitle, currentMainCategory, currentSubcategory];
+    // The family most of the list shares goes without saying: "Asian" is not
+    // worth printing beside nine places in Tokyo, only what the other two are
+    const said = [groupTitle, currentMainCategory, currentSubcategory, commonFamily];
     return said.includes(cuisine) ? '' : cuisine;
 }
 
@@ -576,6 +677,10 @@ function renderCards() {
     const total = all.length;
     const hasRatings = restaurants.some(r => r.googleRating);
 
+    // The rows are about to be redrawn; nothing stays picked across that
+    pinnedPlace = null;
+    highlightPlace(null, false);
+
     // One line under the filters: what the filter kept, and what the number means
     const sentences = [];
     if (currentMainCategory !== 'all') {
@@ -594,6 +699,9 @@ function renderCards() {
         grid.innerHTML = '<p class="food-empty">Nothing in this category here yet.</p>';
         return;
     }
+
+    const families = restaurants.reduce((count, r) => count.set(r.mainCategory, (count.get(r.mainCategory) || 0) + 1), new Map());
+    commonFamily = [...families].find(([, size]) => size > restaurants.length / 2)?.[0] || null;
 
     const groups = groupRestaurants(restaurants);
     // Columns nothing would fill give their width back to the names

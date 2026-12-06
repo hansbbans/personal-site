@@ -18,6 +18,9 @@ document.addEventListener('DOMContentLoaded', () => {
         return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     };
     
+    // The paper colour of each theme, for the browser's own toolbar
+    const PAPER = { light: '#fcfcfa', dark: '#0d1344' };
+
     // Apply theme
     const applyTheme = (theme) => {
         if (theme === 'dark') {
@@ -25,6 +28,13 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             html.removeAttribute('data-theme');
         }
+        // The page's theme-color tags follow the system setting; a theme
+        // picked here has to win over them
+        document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+            meta.setAttribute('content', PAPER[theme] || PAPER.light);
+        });
+        // The button is the dark theme's switch: pressed while it is on
+        if (themeToggle) themeToggle.setAttribute('aria-pressed', theme === 'dark' ? 'true' : 'false');
     };
 
     // Apply and remember an explicit user choice

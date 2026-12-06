@@ -55,7 +55,8 @@ a.book-cover:hover img { outline: 2px solid var(--blue); outline-offset: 2px; }
     font-weight: 700;
     font-size: 0.875rem;
     line-height: 1.15;
-    hyphens: auto;
+    /* Only a word too long for the board is broken, and never with a hyphen */
+    overflow-wrap: break-word;
 }
 .book-board-author {
     font-size: 0.75rem;

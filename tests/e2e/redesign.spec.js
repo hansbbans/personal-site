@@ -175,10 +175,48 @@ test.describe('Food page list and dot map', () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/food.html?city=Paris');
     await page.waitForSelector('.food-card');
-    await page.locator('#cityDotmap circle.dot').first().dispatchEvent('click');
+    const dot = page.locator('#cityDotmap circle.dot').first();
+    const name = await dot.locator('title').textContent();
+    const box = await dot.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     const row = page.locator('.food-card.is-active');
     await expect(row).toHaveCount(1);
+    await expect(row.locator('.food-card-name')).toHaveText(name);
     await expect(row.locator('.food-card-name a')).toBeFocused();
+
+    // It stays lit after the pointer has gone elsewhere, until another is pointed at
+    await page.mouse.move(5, 5);
+    await expect(page.locator('.food-card.is-active .food-card-name')).toHaveText(name);
+    await expect(page.locator('#cityDotmap circle.dot.is-active')).toHaveCount(1);
+  });
+
+  test('pointing at any dot names the place that dot stands for', async ({ page }) => {
+    // NYC is the dense one: dots overlap, and each used to answer for its neighbours
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/food.html');
+    await page.waitForSelector('.food-card');
+    const dots = await page.locator('#cityDotmap circle.dot').evaluateAll((all) => all.map((dot) => {
+      const svg = dot.ownerSVGElement.getBoundingClientRect();
+      const scale = svg.width / dot.ownerSVGElement.viewBox.baseVal.width;
+      return {
+        name: dot.querySelector('title').textContent,
+        x: svg.left + Number(dot.getAttribute('cx')) * scale,
+        y: svg.top + Number(dot.getAttribute('cy')) * scale
+      };
+    }));
+    expect(dots.length).toBeGreaterThan(30);
+    const wrong = [];
+    for (const dot of dots) {
+      await page.mouse.move(dot.x, dot.y);
+      const said = await page.locator('#cityDotmapCaption').textContent();
+      // Places at one address are named together
+      if (!said.split(' · ').includes(dot.name)) wrong.push(`${dot.name} → ${said}`);
+    }
+    expect(wrong).toEqual([]);
+    await expect(page.locator('#cityDotmap')).toHaveClass(/is-near-dot/);
+
+    await page.mouse.move(dots[0].x, dots[0].y);
+    await expect(page.locator('.food-card.is-active .food-card-name')).toHaveText(dots[0].name);
   });
 
   test('a favorite is marked without pushing its name out of line', async ({ page }) => {
@@ -210,6 +248,9 @@ test.describe('Food page list and dot map', () => {
     });
     expect(visible).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    // The row fades out at its right edge, which says there are more cities that way
+    const fade = await row.evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage);
+    expect(fade).toContain('gradient');
     // The map is a long way down a phone's page, so the list offers a way to it
     await expect(page.locator('.map-jump a')).toBeVisible();
   });
@@ -243,8 +284,23 @@ test.describe('Food page list and dot map', () => {
     await page.waitForSelector('.food-card');
     await expect(page.locator('#mainCategoryFilters')).toBeHidden();
     await expect(page.locator('.food-group-title')).toHaveCount(0);
-    // With no heading to say it, each row carries its own cuisine
-    await expect(page.locator('.food-card-category').first()).not.toBeEmpty();
+    // With no heading to say it, a row carries its own kind, except the
+    // kind most of the list shares, which goes without saying
+    const beside = await page.locator('.food-card').evaluateAll((rows) => rows.map((row) =>
+      [row.dataset.category, row.querySelector('.food-card-category').textContent.trim()]));
+    const count = (kind) => beside.filter(([category]) => category === kind).length;
+    for (const [category, label] of beside) {
+      if (count(category) > beside.length / 2) expect(label).not.toBe(category);
+      else expect(label).not.toBe('');
+    }
+    expect(beside.some(([, label]) => label)).toBe(true);
+  });
+
+  test('a city that is nearly all one kind gets no heading for it', async ({ page }) => {
+    await page.goto('/food.html?city=Tokyo');
+    await page.waitForSelector('.food-card');
+    await expect(page.locator('.food-group-title')).toHaveCount(0);
+    await expect(page.locator('.food-card-category', { hasText: /^Asian$/ })).toHaveCount(0);
   });
 
   test('the street map takes the dot map\'s place and gives it back', async ({ page }) => {
@@ -489,6 +545,23 @@ test.describe('Photos page', () => {
     await context.close();
   });
 
+  test('the year buttons sit in the same rows before and after the fonts arrive', async ({ page, browser }) => {
+    const rows = async (target) => {
+      await target.setViewportSize({ width: 390, height: 844 });
+      await target.goto('/photos.html');
+      await target.evaluate(() => document.fonts.ready);
+      return target.locator('#photoYears button').evaluateAll((buttons) => buttons.map((button) => Math.round(button.getBoundingClientRect().top)));
+    };
+    const withFonts = await rows(page);
+    const context = await browser.newContext();
+    const bare = await context.newPage();
+    await bare.route(/\.woff2/, (route) => route.abort());
+    const withoutFonts = await rows(bare);
+    await context.close();
+    expect(new Set(withFonts).size).toBeGreaterThan(1);
+    expect(withoutFonts).toEqual(withFonts);
+  });
+
   test('photos run newest first', async ({ page }) => {
     await page.goto('/photos.html');
     const years = (await page.locator('.photo-item .photo-year').allTextContents()).map(Number);
@@ -529,6 +602,24 @@ test.describe('Phone menu', () => {
     await page.goto('/about.html');
     await expect(page.locator('.nav-menu .nav-home')).toBeHidden();
     await expect(page.locator('.nav-brand')).toHaveAttribute('href', 'index.html');
+  });
+});
+
+test.describe('Dark mode switch', () => {
+  test('says whether it is on, and colours the browser\'s bar to match the paper', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.goto('/about.html');
+    const toggle = page.locator('.theme-toggle');
+    const bar = () => page.locator('meta[name="theme-color"]').evaluateAll((tags) => [...new Set(tags.map((tag) => tag.content))]);
+    await expect(toggle).toHaveAccessibleName('Dark mode');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    expect(await bar()).toEqual(['#0d1344']);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(await bar()).toEqual(['#fcfcfa']);
   });
 });
 
