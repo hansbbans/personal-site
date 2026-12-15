@@ -1,0 +1,1 @@
+import{P as e,c as t}from"./RoundedBoxGeometry-DqQjtY38.js";import{a as n,c as r,i,n as a,o,r as s,s as c,t as l}from"./environment-B9LcZ7fG.js";export{l as CHUNK_M,t as GROUND_Y,a as TOY_NEAR,s as TRACK_HALF,i as buildEnvironment,n as chunkCount,o as domeGeometry,e as scatter,c as splitRows,r as sweep};
