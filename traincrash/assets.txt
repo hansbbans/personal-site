@@ -1,8 +1,8 @@
 RoundedBoxGeometry-DLEuawp4.js
 bigboy-C1gy32On.glb
-environment-DilRcJy7.js
-environment-NRsYRtX6.js
-main-CgNEMLih.css
-main-RDnepMNv.js
+environment-B_We-klH.js
+environment-TWIMuUyQ.js
+main-B61t4RLC.js
+main-D5HsUYsM.css
 mohawk-MOBZWBGl.glb
 trains-CeLmlFkw.js
