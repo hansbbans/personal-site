@@ -2,7 +2,7 @@ RoundedBoxGeometry-DLEuawp4.js
 bigboy-C1gy32On.glb
 environment-DilRcJy7.js
 environment-NRsYRtX6.js
-main-CV9H7DGP.css
-main-xqUUZR9i.js
+main-CgNEMLih.css
+main-RDnepMNv.js
 mohawk-MOBZWBGl.glb
 trains-CeLmlFkw.js
