@@ -3,6 +3,9 @@
 // rules and the scenery.
 
 export const LANE_W = 2.3;
+// a car's footprint where two cars touch: nose to tail, and side to side
+export const CAR_L = 4.3;
+export const CAR_W = 1.95;
 export const LANE_COUNT = 7; // one lane per car
 export const ROAD_HALF = (LANE_COUNT / 2) * LANE_W + 0.4;
 // Lane 0 is the leftmost lane. Positive lateral offset = left of the centre line.

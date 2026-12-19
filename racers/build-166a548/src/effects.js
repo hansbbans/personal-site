@@ -47,8 +47,13 @@ export class Particles {
     this.mesh = new THREE.Points(g, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 2;
+    // Nothing in the air: nothing to move, to send to the graphics card or to
+    // draw. (Every dead sprite has size 0, so not drawing them looks the same.)
+    this.live = false;
+    this.mesh.visible = false;
   }
   spawn(x, y, z, vx, vy, vz, life, s0, s1, r, g, b, a, lift = 0) {
+    this.live = this.mesh.visible = true;
     const i = this.next;
     this.next = (i + 1) % this.max;
     this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
@@ -60,7 +65,9 @@ export class Particles {
   }
   update(dt, pxPerUnit) {
     this.material.uniforms.uScale.value = pxPerUnit;
+    if (!this.live) return;
     const drag = Math.exp(-1.8 * dt);
+    let left = 0;
     for (let i = 0; i < this.max; i++) {
       if (this.life[i] <= 0) continue;
       this.life[i] -= dt;
@@ -69,6 +76,7 @@ export class Particles {
         this.col[i * 4 + 3] = 0;
         continue;
       }
+      left++;
       const k = 1 - this.life[i] / this.maxLife[i];
       this.vel[i * 3] *= drag; this.vel[i * 3 + 2] *= drag;
       this.vel[i * 3 + 1] = this.vel[i * 3 + 1] * drag + this.lift[i] * dt;
@@ -80,13 +88,17 @@ export class Particles {
     }
     const a = this.mesh.geometry.attributes;
     a.position.needsUpdate = a.aColor.needsUpdate = a.aSize.needsUpdate = true;
+    this.live = this.mesh.visible = left > 0;
   }
 }
 
 const COLORS = ['#ff3d5a', '#ffd21f', '#2f8cff', '#27c9a0', '#ff7a1a', '#b45cff', '#ffffff', '#ff5fb0'];
 
 export class Confetti {
-  constructor(max = 420) {
+  // max: the finish screen has up to 764 pieces in the air at once (70 every
+  // 0.55 s, each for up to 6 s), the prize-giving up to 734; with fewer, each
+  // new burst took pieces that were still falling
+  constructor(max = 800) {
     this.max = max;
     const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
     this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.16, 0.28), mat, max);

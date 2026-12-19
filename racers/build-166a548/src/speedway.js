@@ -73,17 +73,22 @@ function fenceTexture() {
 }
 
 // outside(s): +1 if the outside of the oval is left of the road at s, else -1.
-// gaps: [[s0, s1], ...] stretches with no stands or wall (the pit lane); they
-// must not cross the start line.
+// gaps: [[s0, s1], ...] stretches with no stands (the pit garage); they must
+// not cross the start line. wallGaps: the same for the wall and fence (the
+// whole pit lane), else as gaps.
 // Returns { spots } — seat positions for the crowd, in order along the stands.
-export function buildSpeedway(scene, track, { outside, gaps = [], rnd }) {
+export function buildSpeedway(scene, track, { outside, gaps = [], wallGaps = null, rnd }) {
   const L = track.length;
   const F = track.constructor.frame();
-  // the lap minus the gaps, as [s0, s1] runs (s1 may pass L: it wraps)
-  const runs = [];
-  const g = gaps.map(([a, b]) => [((a % L) + L) % L, ((b % L) + L) % L]).sort((x, y) => x[0] - y[0]);
-  if (!g.length) runs.push([0, L]);
-  for (let i = 0; i < g.length; i++) runs.push([g[i][1], i + 1 < g.length ? g[i + 1][0] : g[0][0] + L]);
+  // the lap minus some gaps, as [s0, s1] runs (s1 may pass L: it wraps)
+  const runsBetween = (gaps) => {
+    const runs = [];
+    const g = gaps.map(([a, b]) => [((a % L) + L) % L, ((b % L) + L) % L]).sort((x, y) => x[0] - y[0]);
+    if (!g.length) runs.push([0, L]);
+    for (let i = 0; i < g.length; i++) runs.push([g[i][1], i + 1 < g.length ? g[i + 1][0] : g[0][0] + L]);
+    return runs;
+  };
+  const runs = runsBetween(gaps), wallRuns = runsBetween(wallGaps || gaps);
 
   // ------------------------------------------------------------ grandstands
   const prof = [[0, -4], [0, BASE]];
@@ -119,7 +124,7 @@ export function buildSpeedway(scene, track, { outside, gaps = [], rnd }) {
     const postGeo = new THREE.CylinderGeometry(0.07, 0.07, 3.2, 6).translate(0, 1.6 + 1.15, 0);
     const postMat = new THREE.MeshStandardMaterial({ color: 0x8a909a, metalness: 0.6, roughness: 0.4 });
     const posts = [];
-    for (const [s0, s1] of runs) {
+    for (const [s0, s1] of wallRuns) {
       const a = s0 + 1, b = s1 - 1;
       const wall = new THREE.Mesh(sweep(track, outside, WALL_D, wallProf, a, b, wallColor, { caps: true }), wallMat);
       wall.castShadow = wall.receiveShadow = true;
