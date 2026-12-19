@@ -153,7 +153,8 @@ export class Minimap {
     }
   }
 
-  draw(race, playerIndex) {
+  // at: optional list of where along the race to draw each car (else its own s)
+  draw(race, playerIndex, at = null) {
     this._layout();
     const g = this.canvas.getContext('2d');
     const u = this.size / 110;
@@ -162,7 +163,7 @@ export class Minimap {
     if (!race) return;
     const f = this.f;
     const dot = (c, r, ring) => {
-      this.track.sample(c.s, f);
+      this.track.sample(at ? at[c.index] : c.s, f);
       const [x, y] = this._xy(f.pos.x, f.pos.z);
       g.beginPath();
       g.arc(x, y, r, 0, Math.PI * 2);
@@ -182,7 +183,7 @@ export class Minimap {
     for (const c of race.cars) if (c.index !== playerIndex) dot(c, 3.8 * u, 1.4 * u);
     const p = race.cars[playerIndex];
     // a soft halo so your own car is easy to find
-    this.track.sample(p.s, f);
+    this.track.sample(at ? at[playerIndex] : p.s, f);
     const [px, py] = this._xy(f.pos.x, f.pos.z);
     g.beginPath();
     g.arc(px, py, 8.5 * u, 0, Math.PI * 2);

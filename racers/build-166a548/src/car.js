@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp, damp, makeCanvas, mulberry32, TAU } from './util.js';
 
 const FONT = '"Arial Rounded MT Bold", "Avenir Next", "Helvetica Neue", Arial, sans-serif';
@@ -535,8 +536,19 @@ function shared() {
     return new THREE.CanvasTexture(c);
   })();
 
+  // the dark rim and its n spokes as one shape (one draw, not n + 1), made once for each n
+  const rims = new Map();
+  const rimWith = (n) => {
+    if (!rims.has(n)) {
+      const parts = [rim];
+      for (let k = 0; k < n; k++) parts.push(spoke.clone().rotateX((k / n) * TAU));
+      rims.set(n, mergeGeometries(parts));
+    }
+    return rims.get(n);
+  };
+
   SHARED = {
-    tyre, rim, hub, spoke, cap, blob, R, HW,
+    tyre, rim, rimWith, hub, spoke, cap, blob, R, HW,
     tyreMat: new THREE.MeshStandardMaterial({ color: 0x17171b, roughness: 0.82 }),
     chromeMat: new THREE.MeshStandardMaterial({ color: 0xdfe3ea, roughness: 0.18, metalness: 1 }),
     glassMat: new THREE.MeshPhysicalMaterial({ color: 0x0b0f1a, roughness: 0.06, metalness: 0.4, clearcoat: 1, clearcoatRoughness: 0.03, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
@@ -966,12 +978,8 @@ export class Car {
       pivot.add(spin);
       spin.add(flip);
       add(S.tyre, S.tyreMat, flip);
-      add(S.rim, S.darkMat, flip, false);
+      add(S.rimWith(W.spokes), S.darkMat, flip, false);
       add(S.hub, this.rimMat, flip, false);
-      for (let k = 0; k < W.spokes; k++) {
-        const sp = add(S.spoke, S.darkMat, flip, false);
-        sp.rotation.x = (k / W.spokes) * TAU;
-      }
       add(S.cap, S.chromeMat, flip, false);
       this.root.add(pivot);
       this.wheels.push({ pivot, spin, front, home: pivot.position.clone() });
@@ -1092,12 +1100,14 @@ export class Car {
       if (k < 1) {
         // front axle kicks nose up, rear axle kicks tail up, then settles
         hopY += Math.sin(k * Math.PI) * 0.34;
-        pitch -= Math.sin(k * Math.PI * 2) * 0.14 * (1 - k * 0.4);
+        // seen from inside (eyes view) the nose stays level: kicked up, the bonnet comes right up to the camera
+        if (!this.cockpit) pitch -= Math.sin(k * Math.PI * 2) * 0.14 * (1 - k * 0.4);
         roll += Math.sin(k * Math.PI * 3) * 0.06 * (1 - k);
         squash += Math.max(0, -Math.sin(k * Math.PI * 2)) * 0.06;
       } else this.bumpT = -1;
     }
     this.chassis.position.y = heave + hopY;
+    this.lift = hopY; // how high the body has hopped (the eyes-view camera rides it)
     this.chassis.rotation.set(pitch, 0, roll);
     this.chassis.scale.set(1 + squash * 0.5, 1 - this.stretch * 0.6 - squash, 1 + this.stretch);
     this.root.position.y += 0; // wheels stay planted; only the chassis moves
@@ -1113,10 +1123,13 @@ export class Car {
     const mood = MOODS[this.mood];
     const f = this.face;
     // where is the camera, in the car's own frame?
-    let gx = 0, gy = 0, facingCam = false;
+    let gx = 0, gy = 0, facingCam = false, offScreen = false;
     if (d.camPos) {
       _q.copy(this.root.quaternion).invert();
-      _v.copy(d.camPos).sub(this.root.position).applyQuaternion(_q);
+      _v.copy(d.camPos).sub(this.root.position);
+      // a car well behind the camera (every car chasing the player) cannot be on screen
+      offScreen = !!d.camDir && _v.dot(d.camDir) > 3;
+      _v.applyQuaternion(_q);
       const dist = Math.max(1, _v.length());
       facingCam = _v.z > 0.5 && dist < 60;
       if (facingCam) {
@@ -1156,7 +1169,7 @@ export class Car {
     f.lid = lid;
     this.eyeClock += dt;
     // Faces are only redrawn when someone could see them change.
-    if (facingCam || this.eyeClock > 0.5) this._drawFace(false);
+    if (!offScreen && (facingCam || this.eyeClock > 0.5)) this._drawFace(false);
   }
 
   _drawFace(force) {

@@ -12,6 +12,10 @@ export const PRI = { ELSEWHERE: 0, MINOR: 1, KEY: 2, BIG: 3 };
 
 // How long a line may wait in the queue before it is stale (seconds).
 const TTL = [3.5, 2.5, 3, 8];
+// Lines that wait longer than that: the last lap is still the last lap a few
+// seconds in, and a race with no "final lap!" is missing something. Lap two
+// of three starts just after the call into the pits, so it waits its turn.
+const PATIENT = { finalLap: 9, lap: 6 };
 // Quiet needed after a line before the next one, by priority (seconds).
 const GAP = [3.2, 0.9, 0.3, 0];
 // Same kind of line again no sooner than this (seconds).
@@ -228,6 +232,14 @@ export function cupWinLines(all, winner) {
   return all.filter((l) => l.set === 'cupWin' && l.vars.w === winner);
 }
 
+// Recorded lines that are no longer dealt. The welcome was written when there
+// were six cars; with seven on the grid it is wrong, so it is left out until
+// it is recorded again. (Taking it out of LINES would orphan its recordings.)
+const UNSAID = new Set(['Welcome to {track}! Six cars on the grid!']);
+// Not true of a race that was called before the player's car got to the line
+// (every rival home and a small child dawdling): left out of that result.
+const NEEDS_THE_LINE = new Set(['{p} crosses the line! What a race! Well done!']);
+
 function fillIn(text, vars) {
   const t = text.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
   return t.charAt(0).toUpperCase() + t.slice(1); // "second place for..." starts a sentence
@@ -258,6 +270,7 @@ export class Commentator {
     this.done = false;
     this.speakingPri = -1;
     this.winnerCalled = false;
+    this.lastSaid = null; // the line spoken last
     const opener = cup && cup.race === 1 ? 'cupWelcome' : cup && cup.race === cup.races ? 'cupLast' : 'welcome';
     this.say(opener, PRI.BIG, 'start', opener === 'cupWelcome' ? { races: RACE_COUNTS[cup.races - 1] } : {});
     this.say('intro', PRI.BIG, 'intro');
@@ -276,10 +289,10 @@ export class Commentator {
       else if (e.type === 'wall') this.say('wall', PRI.MINOR, 'wall');
       else if (e.type === 'bump') this.say('bump', PRI.MINOR, 'bump');
       else if (e.type === 'branchBump') this.say('branch', PRI.MINOR, 'branch');
-      else if (e.type === 'pit') {
-        this.say('pitIn', PRI.BIG, 'pit');
-        this.say('pitCrew', PRI.BIG, 'pit', {}, 2.2);
-      }
+      // called in, then on the marks (pitOut comes as it launches: see tick);
+      // neither is worth saying once the car has gone
+      else if (e.type === 'pit') this.say('pitIn', PRI.BIG, 'pit', {}, 0, () => race.pitting);
+      else if (e.type === 'pitStop') this.say('pitCrew', PRI.BIG, 'pit', {}, 0.5, () => race.pitting);
     } else if (e.car && !e.car.finished && race.time > 4) {
       const r = { r: this.names[e.car.index] };
       if (e.type === 'mud') this.say('elseMud', PRI.ELSEWHERE, 'elseEvent', r);
@@ -304,12 +317,17 @@ export class Commentator {
       this.pitting = race.pitting;
       if (!race.pitting) this.say('pitOut', PRI.BIG, 'pit');
     }
-    if (race.pitting) return;
+    if (race.pitting) {
+      // the line comes up just after the call into the pits: the new lap is
+      // still called, on the way down the lane
+      this._laps(race);
+      return;
+    }
     if (p.finished) {
       this.done = true;
       this._keep((l) => false); // the result is the last word: nothing left over plays after it
       const n = p.place;
-      this.say(n === 1 ? 'win' : n <= 3 ? 'podium' : 'finish', PRI.BIG, 'end', { n: ORD[n] });
+      this.say(n === 1 ? 'win' : n <= 3 ? 'podium' : 'finish', PRI.BIG, 'end', { n: ORD[n], short: p.s < race.total || undefined });
       return;
     }
     this._laps(race);
@@ -337,13 +355,15 @@ export class Commentator {
     if (this.placeFor < SETTLE || now === this.place) return;
     const before = this.place;
     this.place = now;
+    // a place call can wait a few seconds for the voice: by then it must still be true
+    const still = () => race.placeOf(p) === now;
     if (now < before) {
       const r = this._nearest(race, (c) => c.s < p.s);
-      if (now === 1) this.say('gainLead', PRI.KEY, 'gain');
-      else this.say('gain', PRI.KEY, 'gain', { r, n: ORD[now] });
+      if (now === 1) this.say('gainLead', PRI.KEY, 'gain', {}, 0, still);
+      else this.say('gain', PRI.KEY, 'gain', { r, n: ORD[now] }, 0, still);
     } else {
       const r = this._nearest(race, (c) => c.s > p.s);
-      if (r) this.say('lose', PRI.MINOR, 'lose', { r });
+      if (r) this.say('lose', PRI.MINOR, 'lose', { r }, 0, still);
     }
   }
 
@@ -361,7 +381,8 @@ export class Commentator {
 
   // Lead changes and passes between rivals, for the odd look round the field.
   _field(race) {
-    const rivals = race.cars.filter((c) => !c.isPlayer);
+    // cars that have taken the flag roll on at cool-down speed: one of them drifting past another is not a pass
+    const rivals = race.cars.filter((c) => !c.isPlayer && !c.finished);
     const order = rivals.slice().sort((a, b) => b.s - a.s).map((c) => c.index);
     const leaderCar = race.cars.reduce((a, b) => (b.s > a.s ? b : a));
     const leader = leaderCar.index;
@@ -403,7 +424,9 @@ export class Commentator {
   }
 
   // Queue a line. key groups lines for the cooldown. after: seconds to wait.
-  say(set, pri, key, vars = {}, after = 0) {
+  // still: is the line still true? Asked every frame while it waits; once it
+  // is not, the line is dropped unsaid.
+  say(set, pri, key, vars = {}, after = 0, still = null) {
     if (this.done && key !== 'end') return;
     const cd = COOLDOWN[key] ?? 4;
     const last = this.lastKey[key];
@@ -411,9 +434,10 @@ export class Commentator {
     const tpl = this._pick(set, vars);
     if (!tpl) return;
     const text = this._fill(tpl, vars);
+    if (text === this.lastSaid) return; // never the same line twice running
     this.lastKey[key] = this.time;
     // prev: the cooldown to go back to if this line is dropped unsaid
-    this.queue.push({ text, pri, key, at: this.time + after, born: this.time + after, queued: this.time, prev: last });
+    this.queue.push({ text, pri, key, at: this.time + after, born: this.time + after, queued: this.time, prev: last, still, ttl: PATIENT[set] ?? TTL[pri] });
     // a key moment for the player pushes waiting chatter aside
     if (pri >= PRI.KEY) this._keep((l) => l.pri > PRI.ELSEWHERE);
   }
@@ -435,12 +459,13 @@ export class Commentator {
   // Only lines whose blanks can all be filled in are dealt.
   _pick(set, vars) {
     const have = { p: 1, track: 1, ...vars };
-    const fits = (t) => [...t.matchAll(/\{(\w+)\}/g)].every((m) => have[m[1]] !== undefined && have[m[1]] !== null);
+    const fits = (t) => !(vars.short && NEEDS_THE_LINE.has(t)) && [...t.matchAll(/\{(\w+)\}/g)].every((m) => have[m[1]] !== undefined && have[m[1]] !== null);
     const key = set + ':' + LINES[set].map((t) => (fits(t) ? 1 : 0)).join('');
     let pile = this.piles[key];
     if (!pile || !pile.length) {
       const last = pile && pile.last;
-      pile = this.piles[key] = shuffle(LINES[set].filter(fits), this.rnd);
+      // dropped after the shuffle, so every other line is dealt in the order it always was
+      pile = this.piles[key] = shuffle(LINES[set].filter(fits), this.rnd).filter((t) => !UNSAID.has(t));
       if (pile.length > 1 && pile[pile.length - 1] === last) pile.unshift(pile.pop());
     }
     const text = pile.pop();
@@ -455,7 +480,7 @@ export class Commentator {
   // The line to speak now, or null. speaking: the voice is mid-line, in which
   // case only a more important line comes back (to cut in).
   next(speaking) {
-    this._keep((l) => this.time - l.born < TTL[l.pri]);
+    this._keep((l) => this.time - l.born < l.ttl && (!l.still || l.still()));
     const ready = this.queue.filter((l) => l.at <= this.time);
     if (!ready.length) return null;
     // most important first, then the freshest news
@@ -467,6 +492,7 @@ export class Commentator {
     this.queue.splice(this.queue.indexOf(line), 1);
     this.speakingPri = line.pri;
     this.quiet = 0;
+    this.lastSaid = line.text;
     return line;
   }
 }

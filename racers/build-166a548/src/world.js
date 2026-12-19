@@ -83,11 +83,21 @@ export function buildSky(scene, renderer) {
   return sky;
 }
 
+const STAND_S = [-34, -6, 34, 62]; // where along the lap the grandstands by the start stand (both sides)
+const PATCH = 96; // metres across one patch of scattered scenery (see scatter)
+
 // Everything that belongs to one track: terrain, rocks, plants, grandstands,
 // gantry, billboards, balloons, clouds. All of it goes into `scene` (a group
 // for this track), so switching tracks is remove-and-dispose.
 // keepOut: [{x, z, r}] spots that scattered scenery must stay clear of.
-export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
+// lane: [from, to] along the lap where the pit lane runs down the right-hand
+// side (no posts, tyres or plants there), or null.
+export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = {}) {
+  const inLane = (s, side) => !!lane && side < 0 && s > lane[0] - 2 && s < lane[1] + 2;
+  // Where nothing may grow: [{x, z, r}], filled in below (pit lane, grandstands).
+  // A plant that lands there is still made (so every other one falls exactly
+  // where it always has) but is put out of sight under the ground.
+  const cleared = [];
   const rnd = mulberry32(20261110);
   const noise = makeNoise2D(77);
   const F = track.constructor.frame();
@@ -139,9 +149,13 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
     );
   };
   const BANK_END = ROAD_HALF + 9;
+  const FAR = 130; // from here on out the ground is the natural land alone
   const terrainY = (x, z) => {
+    // Most of the land is far outside the box round the track: no need to look
+    // for the nearest piece of road (the slow part) to know it is over FAR away.
+    if (x < bx0 - FAR || x > bx1 + FAR || z < bz0 - FAR || z > bz1 + FAR) return natural(x, z);
     const q = nearest(x, z);
-    return lerp(q.y - 1.5, natural(x, z), smoothstep(BANK_END, 130, q.d));
+    return lerp(q.y - 1.5, natural(x, z), smoothstep(BANK_END, FAR, q.d));
   };
   // Height of whatever you would stand on at (x, z): shoulder, bank or terrain.
   const surfaceY = (x, z) => {
@@ -183,6 +197,7 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
   }
 
   // ------------------------------------------------------------ mesas
+  const mesas = []; // { x, z, r, top }: for the balloons to keep clear of
   {
     const palette = theme.mesa.map((h) => new THREE.Color(h));
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
@@ -228,33 +243,51 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
       m.scale.set(R, H, R * (0.8 + rnd() * 0.4));
       m.rotation.y = rnd() * TAU;
       scene.add(m);
+      mesas.push({ x, z, r: Math.max(m.scale.x, m.scale.z) * 1.4, top: m.position.y + H }); // 1.4: where it bulges most
     }
   }
 
   // ------------------------------------------------------------ scatter helpers
   const dummy = new THREE.Object3D();
-  function scatter(geo, mat, count, place, { shadow = false, colors = null } = {}) {
-    const mesh = new THREE.InstancedMesh(geo, mat, count);
+  // One mesh for all the scenery of a kind, always drawn. With patch: true it is
+  // dealt out over square patches of land instead, PATCH metres across, one mesh
+  // a patch: a patch out of the camera's sight, or out of the sun shadow's
+  // reach, is then not drawn at all. That is worth its extra draw calls only for
+  // scenery with a lot of triangles. Setting o.visible = false in place() keeps
+  // a thing's turn (and its colour) but leaves it out.
+  function scatter(geo, mat, count, place, { shadow = false, colors = null, patch = false } = {}) {
     const c = new THREE.Color();
+    const patches = new Map();
     let k = 0;
     for (let i = 0; i < count; i++) {
       dummy.position.set(0, 0, 0);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
+      dummy.visible = true;
       if (place(dummy, i) === false) continue;
-      dummy.updateMatrix();
-      mesh.setMatrixAt(k, dummy.matrix);
-      if (colors) mesh.setColorAt(k, c.set(colors[Math.floor(rnd() * colors.length)]));
+      if (colors) c.set(typeof colors === 'function' ? colors(k) : colors[Math.floor(rnd() * colors.length)]);
       k++;
+      if (!dummy.visible) continue;
+      dummy.updateMatrix();
+      const key = patch ? Math.floor(dummy.position.x / PATCH) + ',' + Math.floor(dummy.position.z / PATCH) : '';
+      let p = patches.get(key);
+      if (!p) patches.set(key, p = { m: [], c: [] });
+      for (let e = 0; e < 16; e++) p.m.push(dummy.matrix.elements[e]);
+      if (colors) p.c.push(c.r, c.g, c.b);
     }
-    mesh.count = k;
-    mesh.castShadow = shadow;
-    mesh.receiveShadow = false;
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-    return mesh;
+    const meshes = [];
+    for (const p of patches.values()) {
+      const mesh = new THREE.InstancedMesh(geo, mat, p.m.length / 16);
+      mesh.instanceMatrix.array.set(p.m);
+      if (colors) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(p.c), 3);
+      mesh.castShadow = shadow;
+      mesh.receiveShadow = false;
+      if (patch) mesh.computeBoundingSphere();
+      else mesh.frustumCulled = false;
+      scene.add(mesh);
+      meshes.push(mesh);
+    }
+    return meshes;
   }
   // Random spot beside the track, between dMin and dMax metres from the centre line.
   function beside(obj, dMin, dMax, sink = 0.15) {
@@ -267,8 +300,36 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
     if (nearest(x, z).d < dMin - 0.5) return false; // would land on another piece of track
     if (keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r)) return false;
     obj.position.set(x, surfaceY(x, z) - sink, z);
+    if (cleared.some((k) => Math.hypot(x - k.x, z - k.z) < k.r)) obj.visible = false; // where the pit lane or a grandstand is
     obj.rotation.y = rnd() * TAU;
     return true;
+  }
+  // the pit lane, all the way along
+  if (lane) {
+    for (let s = lane[0] + 8; s <= lane[1] - 8; s += 9) {
+      track.sample(s, F);
+      cleared.push({ x: F.pos.x - F.side.x * (ROAD_HALF + 5.5), z: F.pos.z - F.side.z * (ROAD_HALF + 5.5), r: 8.5 });
+    }
+  }
+  // the grandstands beside the start (built further down), and the view of them from the road
+  for (const s of STAND_S) {
+    for (const sideSign of [1, -1]) {
+      if (speedway && sideSign === outside(s)) continue;
+      for (const along of [-6, 6]) {
+        track.sample(s + along, F);
+        const d = sideSign * (ROAD_HALF + 16.5);
+        cleared.push({ x: F.pos.x + F.side.x * d, z: F.pos.z + F.side.z * d, r: 9.5 });
+      }
+    }
+  }
+  // the billboards (built further down): where each stands, and which side of the road
+  const adSpots = [0.148, 0.279, 0.415, 0.552, 0.7, 0.842].map((f) => f * track.length);
+  // outside of the bend; on the speedway the stands are there, so inside
+  const adSide = (s) => (speedway ? -outside(s) : track.curvatureAt(s) > 0 ? -1 : 1);
+  for (const s of adSpots) {
+    track.sample(s, F);
+    const d = adSide(s) * (ROAD_HALF + 17);
+    cleared.push({ x: F.pos.x + F.side.x * d, z: F.pos.z + F.side.z * d, r: 10 });
   }
 
   // Which way a sign beside the road at side (+1 left, -1 right) should face:
@@ -328,7 +389,7 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
       if (!beside(o, ROAD_HALF + 7, ROAD_HALF + 85)) return false;
       const k = 0.7 + rnd() * 0.9;
       o.scale.set(k, k * (0.85 + rnd() * 0.4), k);
-    }, { shadow: true, colors: theme.plantColors });
+    }, { shadow: true, colors: theme.plantColors, patch: theme.plant === 'cactus' }); // a cactus is about 900 triangles, a tree about 100
   }
   // rocks
   {
@@ -361,6 +422,7 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
       const side = i % 2 ? -1 : 1;
       track.sample(s, F);
       o.position.copy(F.pos).addScaledVector(F.side, side * (ROAD_HALF + 2.2));
+      if (inLane(s, side)) o.visible = false; // out of the pit lane (its turn is kept, so the colours fall the same)
       o.rotation.y = Math.atan2(F.tan.x, F.tan.z);
     }, { colors: ['#ffffff', '#ffd23c'] });
   }
@@ -371,18 +433,14 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
     const spots = [];
     for (let s = 0; s < track.length; s += 1.05) {
       const c = track.curvatureAt(s);
-      if (Math.abs(c) > 0.0058) spots.push([s, c > 0 ? -1 : 1]);
+      if (Math.abs(c) > 0.0058 && !inLane(s, c > 0 ? -1 : 1)) spots.push([s, c > 0 ? -1 : 1]);
     }
-    const mesh = scatter(geo, mat, spots.length, (o, i) => {
+    scatter(geo, mat, spots.length, (o, i) => {
       const [s, side] = spots[i];
       track.sample(s, F);
       o.position.copy(F.pos).addScaledVector(F.side, side * (ROAD_HALF + 3.4));
       o.position.y -= 0.05;
-    });
-    const c = new THREE.Color();
-    for (let i = 0; i < mesh.count; i++) mesh.setColorAt(i, c.set(Math.floor(i / 3) % 2 ? '#f4f1ea' : '#e2362b'));
-    mesh.instanceColor.needsUpdate = true;
-    mesh.castShadow = true;
+    }, { shadow: true, colors: (i) => (Math.floor(i / 3) % 2 ? '#f4f1ea' : '#e2362b') });
   }
 
   // red and white arrow boards round the outside of each hairpin, pointing the
@@ -428,7 +486,7 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
     const TIERS = 6, WIDTH = 24, RISE = 0.62, RUN = 1.35;
     let idx = 0;
     const local = new THREE.Vector3();
-    for (const s of [-34, -6, 34, 62]) {
+    for (const s of STAND_S) {
       for (const sideSign of [1, -1]) {
         if (speedway && sideSign === outside(s)) continue; // the long stands run round the outside
         track.sample(s, F);
@@ -480,7 +538,8 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
   // stands, wall and fence all the way round the outside, open at the pit lane
   let oval = null;
   if (speedway) {
-    oval = buildSpeedway(scene, track, { outside, gaps: [[PIT_S - 26, PIT_S + 26]], rnd });
+    // the stands open for the row of garages (seven, BOX_GAP apart)
+    oval = buildSpeedway(scene, track, { outside, gaps: [[PIT_S - 50, PIT_S + 50]], wallGaps: lane ? [lane] : null, rnd });
     for (const v of oval.spots) seats.push(v);
     world.crowdEverywhere = true;
   }
@@ -549,6 +608,7 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
       lights.push(mat);
     }
     scene.add(g);
+    world.gantry = g;
     // 'off' | number of red lights lit (1..5) | 'green'
     world.setLights = (state) => {
       lights.forEach((m, i) => {
@@ -570,8 +630,7 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
       ['SUNNY OIL', 'Slippery since forever', '#2f8cff', '#ffffff', '#ffd21f'],
     ];
     const steel = new THREE.MeshStandardMaterial({ color: 0x4a4038, roughness: 0.8 });
-    const spots = [0.148, 0.279, 0.415, 0.552, 0.7, 0.842].map((f) => f * track.length);
-    spots.forEach((s, i) => {
+    adSpots.forEach((s, i) => {
       const [big, small, bg, fg, accent] = ads[i % ads.length];
       const c = makeCanvas(1024, 448), ctx = c.getContext('2d');
       ctx.fillStyle = bg;
@@ -593,9 +652,7 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = 8;
       const face = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
-      const curv = track.curvatureAt(s);
-      // outside of the bend; on the speedway the stands are there, so inside
-      const side = speedway ? -outside(s) : curv > 0 ? -1 : 1;
+      const side = adSide(s);
       track.sample(s, F);
       const pos = F.pos.clone().addScaledVector(F.side, side * (ROAD_HALF + 17));
       const zAxis = faceOncoming(F, side, 0.55);
@@ -653,6 +710,8 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
       g.add(basket);
       const a = rnd() * TAU, r = 190 + rnd() * 420;
       g.position.set(centre.x + Math.cos(a) * r, 75 + rnd() * 110, centre.z + Math.sin(a) * r);
+      // over a rock tower it floats higher, so its basket (22 m below, and it bobs 5 m) clears the top
+      for (const k of mesas) if (Math.hypot(g.position.x - k.x, g.position.z - k.z) < k.r + 14) g.position.y = Math.max(g.position.y, k.top + 34);
       scene.add(g);
       balloons.push({ g, y: g.position.y, ph: rnd() * TAU });
     }
@@ -680,12 +739,13 @@ export function buildWorld(scene, track, theme, { keepOut = [] } = {}) {
   }
 
   // ------------------------------------------------------------ per-frame
-  world.update = (dt, t, excite) => {
+  // eye: the camera's position, so far-away stands can be drawn more simply
+  world.update = (dt, t, excite, eye = null) => {
     for (const b of balloons) {
       b.g.position.y = b.y + Math.sin(t * 0.25 + b.ph) * 5;
       b.g.rotation.y = t * 0.03 + b.ph;
     }
-    crowd.update(dt, excite);
+    crowd.update(dt, excite, eye);
     if (oval) oval.update(dt);
   };
 

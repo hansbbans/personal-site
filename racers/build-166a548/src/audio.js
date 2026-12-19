@@ -15,6 +15,19 @@ export function musicLevel(state) {
   return { select: 0.6, race: 1, pit: 0.6, finish: 0.5, cup: 0.6 }[state] ?? 0;
 }
 
+// Where the sound in a decoded file really ends, in seconds. The soundtrack's
+// last note has died away about six seconds before the end of the file.
+function soundEnd(buf) {
+  let last = 0;
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c);
+    let i = d.length - 1;
+    while (i > last && Math.abs(d[i]) < 0.001) i--;
+    last = Math.max(last, i);
+  }
+  return Math.min(buf.duration, (last + 1) / buf.sampleRate + 0.25);
+}
+
 function distortionCurve(amount) {
   const n = 1024, curve = new Float32Array(n);
   for (let i = 0; i < n; i++) {
@@ -95,6 +108,15 @@ export class AudioSys {
   get ready() {
     return !!this.ctx;
   }
+  // Can a one-off effect be heard right now? While the context is suspended or
+  // interrupted (a call, an alarm, Siri) its clock stands still, so an effect
+  // started then would sit waiting and go off, with all the others, the moment
+  // the sound came back. A context that has never run is the one exception: on
+  // an iPad it starts a moment after the first tap, whose own blip must sound.
+  get live() {
+    const c = this.ctx;
+    return !!c && (c.state === 'running' || c.currentTime === 0);
+  }
   // Must be called from a tap or key press: browsers block sound until then.
   ensure(engineCount = 6) {
     if (this.ctx) {
@@ -137,8 +159,9 @@ export class AudioSys {
       .then((buf) => {
         if (!buf) return;
         this.musicBuf = buf;
+        this.musicEnd = soundEnd(buf); // loop back when the music ends, not after the silence behind it
         // GO came before the file was ready: join the song where it would be by now
-        if (this.musicOn && !this.musicSrc) this.playMusicFrom((ctx.currentTime - this.musicT0) % buf.duration);
+        if (this.musicOn && !this.musicSrc) this.playMusicFrom((ctx.currentTime - this.musicT0) % this.musicEnd);
       })
       .catch(() => {});
     if (ctx.state !== 'running') ctx.resume();
@@ -167,7 +190,8 @@ export class AudioSys {
   setDucked(d) {
     if (d === this.ducked) return;
     this.ducked = d;
-    if (this.ctx) this.master.gain.setTargetAtTime(this._level(), this.ctx.currentTime, d ? 0.08 : 0.4);
+    // muted: the level is 0 either way, and a slow move here would undo mute's quick one
+    if (this.ctx && !this.muted) this.master.gain.setTargetAtTime(this._level(), this.ctx.currentTime, d ? 0.08 : 0.4);
   }
   // Play the soundtrack from the top (looping); call on GO.
   startMusic() {
@@ -182,6 +206,7 @@ export class AudioSys {
     const src = ctx.createBufferSource();
     src.buffer = this.musicBuf;
     src.loop = true;
+    src.loopEnd = this.musicEnd;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0, t);
     gain.gain.linearRampToValueAtTime(MUSIC_VOL, t + (offset > 0 ? 0.8 : 0.05));
@@ -208,7 +233,7 @@ export class AudioSys {
     if (this.ctx) this.crowdGain.gain.setTargetAtTime(level, this.ctx.currentTime, 0.25);
   }
   tone(freq, dur = 0.25, vol = 0.4, type = 'square', when = 0) {
-    if (!this.ctx) return;
+    if (!this.live) return;
     const ctx = this.ctx, t = ctx.currentTime + when;
     const o = ctx.createOscillator();
     o.type = type;
@@ -223,7 +248,7 @@ export class AudioSys {
     o.stop(t + dur + 0.05);
   }
   noiseBurst({ dur = 0.5, vol = 0.3, f0 = 500, f1 = 2500, f2 = 600, q = 1.2, attack = 0.08 }) {
-    if (!this.ctx) return;
+    if (!this.live) return;
     const ctx = this.ctx, t = ctx.currentTime;
     const s = this.noiseSource();
     const bp = ctx.createBiquadFilter();
@@ -278,12 +303,13 @@ export class AudioSys {
     this.tone(70, 0.2, 0.2, 'sine');
   }
   // the wheel gun: brrrt-brrrt, then a ding when the wheel is on
-  wrench(when = 0) {
-    for (let i = 0; i < 2; i++) this.tone(38 + i * 6, 0.16, 0.22, 'sawtooth', when + i * 0.2);
+  // k: how loud, for a crew further off
+  wrench(when = 0, k = 1) {
+    for (let i = 0; i < 2; i++) this.tone(38 + i * 6, 0.16, 0.22 * k, 'sawtooth', when + i * 0.2);
   }
-  ding(when = 0) {
-    this.tone(1568, 0.25, 0.16, 'sine', when);
-    this.tone(2093, 0.3, 0.1, 'sine', when + 0.05);
+  ding(when = 0, k = 1) {
+    this.tone(1568, 0.25, 0.16 * k, 'sine', when);
+    this.tone(2093, 0.3, 0.1 * k, 'sine', when + 0.05);
   }
   // tree branch snapping off in the snow: crisp woody crack
   branchSnap() {
