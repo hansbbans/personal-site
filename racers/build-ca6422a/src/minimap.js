@@ -103,8 +103,8 @@ export class Minimap {
       g.lineWidth = width;
       g.stroke();
     };
-    across(0, 60, 3.2 * u, '#1a1220');
-    across(0, 52, 1.8 * u, '#ffffff');
+    across(0, 90, 3.2 * u, '#1a1220');
+    across(0, 78, 1.8 * u, '#ffffff');
 
     // mud: brown blobs; the wall: a short brick-red bar across the road
     for (const m of this.course.mud || []) {
@@ -119,12 +119,12 @@ export class Minimap {
       g.stroke();
     }
     for (const w of this.course.walls || []) {
-      across(w.s, 48, 4.2 * u, '#1a1220');
-      across(w.s, 40, 2.6 * u, '#ff5a4f');
+      across(w.s, 72, 4.2 * u, '#1a1220');
+      across(w.s, 60, 2.6 * u, '#ff5a4f');
     }
     for (const br of this.course.branches || []) {
       t.sample(br.s, f);
-      const [ax, ay] = this._xy(f.pos.x + f.side.x * br.side * 44, f.pos.z + f.side.z * br.side * 44);
+      const [ax, ay] = this._xy(f.pos.x + f.side.x * br.side * 66, f.pos.z + f.side.z * br.side * 66);
       const [bx, by] = this._xy(f.pos.x, f.pos.z);
       g.beginPath();
       g.moveTo(ax, ay);

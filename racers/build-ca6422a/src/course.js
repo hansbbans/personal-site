@@ -3,6 +3,9 @@
 // rules and the scenery.
 
 export const LANE_W = 2.3;
+// a car's footprint where two cars touch: nose to tail, and side to side
+export const CAR_L = 4.3;
+export const CAR_W = 1.95;
 export const LANE_COUNT = 7; // one lane per car
 export const ROAD_HALF = (LANE_COUNT / 2) * LANE_W + 0.4;
 // Lane 0 is the leftmost lane. Positive lateral offset = left of the centre line.
@@ -29,7 +32,7 @@ export const rampAt = (s) => ({ s, ...RAMP_SHAPE });
 const RING_SHAPE = { ahead: 15, y: 4.3, r: 3.8 };
 export const ringFor = (ramp) => ({ s: ramp.s + ramp.len + RING_SHAPE.ahead, lat: ramp.lat ?? 0, y: RING_SHAPE.y, r: RING_SHAPE.r });
 
-// Mud pits are just for fun: splashes and a muddy car, no change in speed.
+// Mud pits make cars slip for a little bit and lose speed.
 // Each covers three lanes on one side, or the middle three.
 export const MUD_LEN = 24;
 const MUD_SPAN = { left: [laneOffset(1), LANE_W * 1.5], middle: [0, LANE_W * 1.5], right: [laneOffset(5), LANE_W * 1.5] };
@@ -63,17 +66,17 @@ export function makeCourse({ pads = [], ramp = null, walls = [], mud = [], pit =
 }
 
 // Vroom Valley, the original desert circuit. Lanes alternate sides so reaching
-// the pads takes steering; the pair before the ramp makes a long jump longer.
-export const RAMP = rampAt(1040);
+// the pads takes steering; the trio before the ramp makes a long jump longer.
+export const RAMP = rampAt(1560);
 export const BOOST_PADS = padsFrom([
-  [150, 1], [300, 5], [430, 0], [570, 6], [700, 2], [840, 5],
-  [1000, 2], [1000, 3], [1000, 4], [1180, 0], [1320, 6], [1480, 1], [1610, 5],
+  [225, 1], [450, 5], [645, 0], [855, 6], [1050, 2], [1260, 5],
+  [1520, 2], [1520, 3], [1520, 4], [1770, 0], [1980, 6], [2220, 1], [2415, 5],
 ]);
 export const COURSE = makeCourse({
   pads: BOOST_PADS,
   ramp: RAMP,
-  walls: [{ s: 1250 }],
-  mud: [mudAt(370, 'right'), mudAt(760, 'left'), mudAt(1395, 'middle')],
+  walls: [{ s: 1875 }],
+  mud: [mudAt(555, 'right'), mudAt(1140, 'left'), mudAt(2095, 'middle')],
   pit: { s: PIT_S },
 });
 

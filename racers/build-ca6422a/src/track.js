@@ -17,7 +17,7 @@ export class Track {
       true,
       'centripetal'
     );
-    this.curve.arcLengthDivisions = 4000;
+    this.curve.arcLengthDivisions = 6000;
     this.length = this.curve.getLength();
     const n = (this.n = Math.round(this.length));
     this.ds = this.length / n;

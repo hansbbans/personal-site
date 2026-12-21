@@ -13,8 +13,9 @@ export const PRI = { ELSEWHERE: 0, MINOR: 1, KEY: 2, BIG: 3 };
 // How long a line may wait in the queue before it is stale (seconds).
 const TTL = [3.5, 2.5, 3, 8];
 // Lines that wait longer than that: the last lap is still the last lap a few
-// seconds in, and a race with no "final lap!" is missing something.
-const PATIENT = { finalLap: 9 };
+// seconds in, and a race with no "final lap!" is missing something. Lap two
+// of three starts just after the call into the pits, so it waits its turn.
+const PATIENT = { finalLap: 9, lap: 6 };
 // Quiet needed after a line before the next one, by priority (seconds).
 const GAP = [3.2, 0.9, 0.3, 0];
 // Same kind of line again no sooner than this (seconds).
@@ -234,7 +235,10 @@ export function cupWinLines(all, winner) {
 // Recorded lines that are no longer dealt. The welcome was written when there
 // were six cars; with seven on the grid it is wrong, so it is left out until
 // it is recorded again. (Taking it out of LINES would orphan its recordings.)
-const UNSAID = new Set(['Welcome to {track}! Six cars on the grid!']);
+const UNSAID = new Set([
+  'Welcome to {track}! Six cars on the grid!',
+  "Into the mud! {p} won't mind a bit!",
+]);
 // Not true of a race that was called before the player's car got to the line
 // (every rival home and a small child dawdling): left out of that result.
 const NEEDS_THE_LINE = new Set(['{p} crosses the line! What a race! Well done!']);
@@ -288,10 +292,10 @@ export class Commentator {
       else if (e.type === 'wall') this.say('wall', PRI.MINOR, 'wall');
       else if (e.type === 'bump') this.say('bump', PRI.MINOR, 'bump');
       else if (e.type === 'branchBump') this.say('branch', PRI.MINOR, 'branch');
-      else if (e.type === 'pit') {
-        this.say('pitIn', PRI.BIG, 'pit');
-        this.say('pitCrew', PRI.BIG, 'pit', {}, 2.2);
-      }
+      // called in, then on the marks (pitOut comes as it launches: see tick);
+      // neither is worth saying once the car has gone
+      else if (e.type === 'pit') this.say('pitIn', PRI.BIG, 'pit', {}, 0, () => race.pitting);
+      else if (e.type === 'pitStop') this.say('pitCrew', PRI.BIG, 'pit', {}, 0.5, () => race.pitting);
     } else if (e.car && !e.car.finished && race.time > 4) {
       const r = { r: this.names[e.car.index] };
       if (e.type === 'mud') this.say('elseMud', PRI.ELSEWHERE, 'elseEvent', r);
@@ -316,7 +320,12 @@ export class Commentator {
       this.pitting = race.pitting;
       if (!race.pitting) this.say('pitOut', PRI.BIG, 'pit');
     }
-    if (race.pitting) return;
+    if (race.pitting) {
+      // the line comes up just after the call into the pits: the new lap is
+      // still called, on the way down the lane
+      this._laps(race);
+      return;
+    }
     if (p.finished) {
       this.done = true;
       this._keep((l) => false); // the result is the last word: nothing left over plays after it
@@ -353,7 +362,7 @@ export class Commentator {
     const still = () => race.placeOf(p) === now;
     if (now < before) {
       const r = this._nearest(race, (c) => c.s < p.s);
-      if (now === 1) this.say('gainLead', PRI.KEY, 'gain', {}, 0, still);
+      if (now === 1) this.say('gainLead', PRI.KEY, 'lead', {}, 0, still);
       else this.say('gain', PRI.KEY, 'gain', { r, n: ORD[now] }, 0, still);
     } else {
       const r = this._nearest(race, (c) => c.s > p.s);

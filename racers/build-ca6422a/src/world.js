@@ -145,7 +145,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
     return (
       fbm(noise, x * 0.0035, z * 0.0035, 4) * 16 * (theme.hills ?? 1) +
       fbm(noise, x * 0.021 + 40, z * 0.021, 2) * 1.3 +
-      smoothstep(560, 1250, r) * 120 - 3
+      smoothstep(820, 1750, r) * 120 - 3
     );
   };
   const BANK_END = ROAD_HALF + 9;
@@ -170,7 +170,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
 
   // ------------------------------------------------------------ terrain
   {
-    const SIZE = 3000, SEG = 250;
+    const SIZE = 4200, SEG = 250;
     const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
     g.rotateX(-Math.PI / 2);
     g.translate(centre.x, 0, centre.z);
@@ -189,7 +189,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.computeVertexNormals();
     const tex = sandTexture();
-    tex.repeat.set(380, 380);
+    tex.repeat.set(530, 530);
     tex.anisotropy = 4;
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, roughness: 1 }));
     m.receiveShadow = true;
@@ -230,7 +230,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
     // a couple of big ones inside the loop, if there is room
     const spots = speedway ? [] : [[centre.x - 20, centre.z - 10, 34, 46], [centre.x + 35, centre.z + 70, 22, 30]].filter(([x, z, R]) => nearest(x, z).d > R + 45);
     while (placed < 34 && tries++ < 600) {
-      const a = rnd() * TAU, r = 300 + rnd() * 900;
+      const a = rnd() * TAU, r = 450 + rnd() * 1150;
       const R = 30 + rnd() * 75, H = 45 + rnd() * 110;
       const x = centre.x + Math.cos(a) * r, z = centre.z + Math.sin(a) * r;
       if (nearest(x, z).d < R + 80) continue;
@@ -308,7 +308,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
   if (lane) {
     for (let s = lane[0] + 8; s <= lane[1] - 8; s += 9) {
       track.sample(s, F);
-      cleared.push({ x: F.pos.x - F.side.x * (ROAD_HALF + 4.4), z: F.pos.z - F.side.z * (ROAD_HALF + 4.4), r: 7.5 });
+      cleared.push({ x: F.pos.x - F.side.x * (ROAD_HALF + 5.5), z: F.pos.z - F.side.z * (ROAD_HALF + 5.5), r: 8.5 });
     }
   }
   // the grandstands beside the start (built further down), and the view of them from the road
@@ -538,7 +538,8 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
   // stands, wall and fence all the way round the outside, open at the pit lane
   let oval = null;
   if (speedway) {
-    oval = buildSpeedway(scene, track, { outside, gaps: [[PIT_S - 26, PIT_S + 26]], wallGaps: lane ? [lane] : null, rnd });
+    // the stands open for the row of garages (seven, BOX_GAP apart)
+    oval = buildSpeedway(scene, track, { outside, gaps: [[PIT_S - 50, PIT_S + 50]], wallGaps: lane ? [lane] : null, rnd });
     for (const v of oval.spots) seats.push(v);
     world.crowdEverywhere = true;
   }
@@ -707,7 +708,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
       const basket = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.8, 3.4), basketMat);
       basket.position.y = -22;
       g.add(basket);
-      const a = rnd() * TAU, r = 190 + rnd() * 420;
+      const a = rnd() * TAU, r = 250 + rnd() * 600;
       g.position.set(centre.x + Math.cos(a) * r, 75 + rnd() * 110, centre.z + Math.sin(a) * r);
       // over a rock tower it floats higher, so its basket (22 m below, and it bobs 5 m) clears the top
       for (const k of mesas) if (Math.hypot(g.position.x - k.x, g.position.z - k.z) < k.r + 14) g.position.y = Math.max(g.position.y, k.top + 34);

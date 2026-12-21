@@ -1,12 +1,15 @@
 // The fun bits beside and across the road: the foam-brick wall cars burst
-// through, and the pit box with its crew who change the wheels in the 3-lap race.
+// through, and the pit lane with its garages and crews who change the wheels
+// in the 3-lap race.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Batch } from './batch.js';
 import { ROAD_HALF, WALL_T, BRANCH_FALL_TIME } from './course.js';
 import { makeCanvas, mulberry32, clamp, lerp, smoothstep, TAU } from './util.js';
 import { Track } from './track.js';
 import { Figure, POSES, mixPose, runPose, crewMaterials } from './people.js';
-import { SERVICE, LANE_FROM, LANE_TO } from './pitstop.js';
+import { SERVICE, GO_LEAD, LANE_FROM, LANE_TO, BOX_LAT, FAST_LAT, BOX_GAP, PitLane } from './pitlane.js';
 
 const FONT = '"Arial Rounded MT Bold", "Avenir Next", "Helvetica Neue", Arial, sans-serif';
 const GRAV = 24;
@@ -264,15 +267,21 @@ export class GoldRing {
   }
 }
 
-// ------------------------------------------------------------------ pit box
-// A garage and a pit lane beside the main straight (on the right). In the
-// 3-lap race the player's car pulls in on lap 2: the crew are waiting, the
-// car is jacked up, all four wheels are changed at once, the lollipop turns
-// from STOP to GO and it launches back into the race. Where the car is at
-// each moment comes from the PitRun (pitstop.js); this is everything you see.
-export const PIT_LAT = -(ROAD_HALF + 5.4); // where the car stops, left of centre = +
+// ------------------------------------------------------------------ pit lane
+// A pit lane beside the main straight (on the right), with a row of garages,
+// one for each car. In the 3-lap race every car pulls in on lap 2: its crew
+// run out of their garage, the car is jacked up, all four wheels are changed
+// at once, the lollipop turns from STOP to GO and it launches back into the
+// race. Where each car is comes from the race rules (pitlane.js); this is
+// everything you see.
+export const PIT_LAT = BOX_LAT; // where a car stops, left of centre = +
 const LANE_IN = -(ROAD_HALF + 1.0); // the lane's road-side edge (the curb's outer edge)
-const LANE_W = 7.4;
+const LANE_W = 9.0; // out to past the boxes
+const DOOR_X = -(ROAD_HALF + 14.1); // the garage doors
+const GX = DOOR_X - 4; // the middle of a garage, across
+const BAY = BOX_GAP - 0.6; // a garage's length along the lane (a little gap between two)
+const CREW_LEAD = 3.4; // the crew set off from the garage this long before their car stops
+const NOT_YET = 1e9;
 const JACK_LIFT = 0.26;
 const TYRE_HALF = 0.17 / 0.41; // half a tyre's width, as a share of its radius (car.js)
 // the jack's handle: its length, and how far back it tips with the jack man's
@@ -284,7 +293,6 @@ const STAGGER = 0.1;
 const W = { kneel: 0.3, gun: 0.85, pull: 1.3, down: 1.8, turn: 2.25, lift: 2.75, on: 3.05, tight: 3.5 };
 // the last wheel is tight at W.tight + 3 * STAGGER; only then does the car come down
 const JACK = { in: 0.02, up: 0.36, upEnd: 0.72, down: SERVICE - 0.5, downEnd: SERVICE - 0.36 };
-const GO_AT = SERVICE - 0.32;
 
 function roundSign(text, bg) {
   const c = makeCanvas(256, 256), g = c.getContext('2d');
@@ -350,96 +358,264 @@ const _gl = new THREE.Vector3(), _gr = new THREE.Vector3(); // where a crewman's
 const GUN_REACH = 0.37; // from the wrist to the nose of the wheel gun in the fist
 const ease = (a, b, v) => smoothstep(a, b, v);
 
+// The paved lane, its lines, the apron and the row of garages, and a crew
+// for every box. n: how many boxes (one a car).
 export class PitBox {
-  constructor(track, pit) {
+  constructor(track, pit, n = 7) {
     this.track = track;
     this.pit = pit;
+    this.n = n;
     this.group = new THREE.Group();
-    // the box's own frame: x = left (towards the road), y = up, z = the way
-    // the cars go. It tips with the road, so the lane, the apron and a car
-    // sitting on its marks all agree on a hill.
-    const f = track.sample(pit.s, Track.frame());
-    const basis = new THREE.Matrix4().makeBasis(f.side, f.up, f.tan).setPosition(f.pos);
-    this.basis = basis;
-    const concrete = new THREE.MeshStandardMaterial({ color: 0xc9c4bb, roughness: 0.9 });
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0xf2efe8, roughness: 0.8 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x2a2730, roughness: 0.9 });
-    const red = new THREE.MeshStandardMaterial({ color: 0xe2362b, roughness: 0.5 });
-    const add = (geo, mat, x, y, z, shadow = true) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y, z);
-      m.castShadow = shadow;
-      m.receiveShadow = true;
-      m.applyMatrix4(basis);
-      this.group.add(m);
-      return m;
-    };
-    // --- the lane, from before the turn-in point to past the merge
-    const laneTex = laneTexture();
-    const lane = new THREE.Mesh(laneGeometry(track, pit.s - LANE_FROM, pit.s + LANE_TO), new THREE.MeshStandardMaterial({ map: laneTex, roughness: 0.88 }));
-    lane.receiveShadow = true;
-    this.group.add(lane);
+    const kit = (this.kit = kitMaterials());
     const paint = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     const white = paint(0xf4f4f0), yellow = paint(0xffd21f);
-    // a white line along the lane's far edge, a yellow one where it leaves and rejoins the road
+    this.paints = [white, yellow];
+    // --- the lane, from before the turn-in point to past the merge
+    const lane = new THREE.Mesh(laneGeometry(track, pit.s - LANE_FROM, pit.s + LANE_TO), new THREE.MeshStandardMaterial({ map: laneTexture(), roughness: 0.88 }));
+    lane.receiveShadow = true;
+    this.group.add(lane);
+    const offs = Array.from({ length: n }, (_, k) => PitLane.boxOffset(k, n));
+    const first = offs[0], last = offs[n - 1];
+    // white lines along the lane's far edge and between the fast lane and the
+    // boxes; yellow where it leaves and rejoins the road
     const stripe = (a, b, s0, s1, mat) => {
       const m = new THREE.Mesh(track.strip(a, b, 0.075, 0.075, { s0: pit.s + s0, s1: pit.s + s1, step: 2 }), mat);
       m.receiveShadow = true;
       this.group.add(m);
     };
     stripe(LANE_IN - LANE_W + 0.5, LANE_IN - LANE_W + 0.32, -LANE_FROM + 27, LANE_TO - 27, white);
-    stripe(LANE_IN - 0.15, LANE_IN - 0.33, -52, -14, yellow);
-    stripe(LANE_IN - 0.15, LANE_IN - 0.33, 14, 46, yellow);
-    // the apron between the lane and the garage door
-    const x0 = LANE_IN - LANE_W + 0.4, x1 = -(ROAD_HALF + 12.5);
-    add(new THREE.BoxGeometry(x0 - x1, 3, 30), concrete, (x0 + x1) / 2, -1.46, 0, false);
-    // painted box where the car stops, and a line for its nose
-    for (const [w, d, x, z] of [[3.4, 0.2, 0, 3.3], [3.4, 0.2, 0, -3.3], [0.2, 6.8, 1.6, 0], [0.2, 6.8, -1.6, 0]]) {
-      add(new THREE.BoxGeometry(w, 0.02, d), yellow, PIT_LAT + x, 0.075, z, false);
+    const split = (FAST_LAT + BOX_LAT) / 2 + 0.6;
+    stripe(split + 0.09, split - 0.09, first - BOX_GAP, last + BOX_GAP / 2, white);
+    stripe(LANE_IN - 0.15, LANE_IN - 0.33, -LANE_FROM + 22, first - BOX_GAP - 8, yellow);
+    stripe(LANE_IN - 0.15, LANE_IN - 0.33, last + BOX_GAP, LANE_TO - 8, yellow);
+    // the apron between the lane and the garage doors, and under the garages
+    const apron = new THREE.Mesh(apronGeometry(track, pit.s + first - BOX_GAP / 2 - 1, pit.s + last + BOX_GAP / 2 + 1, LANE_IN - LANE_W + 0.4, GX - 4.6), kit.concrete);
+    apron.receiveShadow = true;
+    this.group.add(apron);
+    // --- a garage and a crew for each box, each in its own frame: x = left
+    // (towards the road), y = up, z = the way the cars go. It tips with the
+    // road, so the lane, the apron and a car sitting on its marks all agree on a hill.
+    const parts = { wall: [], roof: [], dark: [], marks: [], tyres: [] };
+    this.crews = [];
+    this.boards = [];
+    const F = Track.frame();
+    for (let k = 0; k < n; k++) {
+      const s = pit.s + offs[k];
+      const f = track.sample(s, F);
+      const basis = new THREE.Matrix4().makeBasis(f.side, f.up, f.tan).setPosition(f.pos);
+      const put = (list, geo, x, y, z) => list.push(geo.translate(x, y, z).applyMatrix4(basis));
+      // back, sides, roof, and a dark inside behind the open front
+      put(parts.wall, new THREE.BoxGeometry(0.4, 6.5, BAY), GX - 4, 1.25, 0);
+      for (const z of [BAY / 2 - 0.2, -BAY / 2 + 0.2]) put(parts.wall, new THREE.BoxGeometry(8.4, 6.5, 0.4), GX, 1.25, z);
+      put(parts.dark, new THREE.BoxGeometry(8.4, 7, BAY - 0.8), GX - 0.4, 1.0, 0); // the dark inside, seen through the open front
+      put(parts.roof, new THREE.BoxGeometry(9.6, 0.4, BAY + 0.6), GX + 0.3, 4.7, 0);
+      // the painted box the car stops in, and a line for its nose
+      for (const [w, d, x, z] of [[3.4, 0.2, 0, 3.3], [3.4, 0.2, 0, -3.3], [0.2, 6.8, 1.6, 0], [0.2, 6.8, -1.6, 0]]) {
+        put(parts.marks, new THREE.BoxGeometry(w, 0.02, d), BOX_LAT + x, 0.075, z);
+      }
+      // a stack of tyres each side of the doorway
+      for (const z of [-BAY / 2 + 1.4, BAY / 2 - 1.4]) {
+        for (let j = 0; j < 4; j++) parts.tyres.push(new THREE.Matrix4().makeTranslation(GX + 4.3, 0.19 + j * 0.31, z).premultiply(basis));
+      }
+      // a board over the door, in the colours of the car it is waiting for
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.7, BAY - 1.6), new THREE.MeshStandardMaterial({ color: BOARD_IDLE, roughness: 0.5, emissive: 0x000000 }));
+      board.position.set(GX + 4.95, 3.95, 0);
+      board.applyMatrix4(basis);
+      this.group.add(board);
+      this.boards.push(board);
+      const crew = new PitCrew(track, s, kit);
+      this.group.add(crew.group);
+      this.crews.push(crew);
     }
-    // garage: back, sides, roof, open front with a dark inside
-    const gx = x1 - 4; // centre, metres left of the road centre (negative = right)
-    add(new THREE.BoxGeometry(0.4, 6.5, 22), wallMat, gx - 4, 1.25, 0);
-    add(new THREE.BoxGeometry(8.4, 6.5, 0.4), wallMat, gx, 1.25, 11);
-    add(new THREE.BoxGeometry(8.4, 6.5, 0.4), wallMat, gx, 1.25, -11);
-    add(new THREE.BoxGeometry(8.4, 4, 21.6), dark, gx - 0.4, -0.5, 0, false); // floor / inside
-    add(new THREE.BoxGeometry(9.6, 0.4, 23.4), red, gx + 0.3, 4.7, 0);
-    // stripes over the door and a big sign on the roof
-    const tex = signTexture('PIT STOP', '#e2362b', '#ffffff', '#1a1220');
-    const signMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.2 });
-    const sign = add(new THREE.BoxGeometry(0.3, 2.4, 12), [signMat, dark, dark, dark, dark, dark], gx + 4.2, 6.2, 0);
-    sign.castShadow = true;
-    // stacks of tyres in the doorway, on the apron in front of the dark inside
-    // (further back they were shut inside that block and never seen)
-    const tyreGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.3, 18);
-    const tyreMat = new THREE.MeshStandardMaterial({ color: 0x17171b, roughness: 0.8 });
-    for (const z of [-7.5, -5.8, 5.8, 7.5]) {
-      for (let k = 0; k < 4; k++) add(tyreGeo, tyreMat, gx + 4.3, 0.19 + k * 0.31, z);
+    // every crew's figures and kit drawn together, a kind of piece at a time
+    this.batch = new Batch();
+    for (const crew of this.crews) this.batch.add(crew.root);
+    this.group.add(this.batch.group);
+    const merged = (list, mat, shadow = true) => {
+      const m = new THREE.Mesh(mergeGeometries(list), mat);
+      m.castShadow = shadow;
+      m.receiveShadow = true;
+      this.group.add(m);
+      return m;
+    };
+    merged(parts.wall, kit.wallMat);
+    merged(parts.dark, kit.dark, false);
+    merged(parts.roof, kit.red);
+    merged(parts.marks, yellow, false);
+    const tyres = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.42, 0.42, 0.3, 18), new THREE.MeshStandardMaterial({ color: 0x17171b, roughness: 0.8 }), parts.tyres.length);
+    parts.tyres.forEach((m, j) => tyres.setMatrixAt(j, m));
+    tyres.castShadow = true;
+    tyres.receiveShadow = true;
+    this.group.add(tyres);
+    // a big sign on the roof over the middle garage
+    {
+      const f = track.sample(pit.s + offs[Math.floor(n / 2)], F);
+      const basis = new THREE.Matrix4().makeBasis(f.side, f.up, f.tan).setPosition(f.pos);
+      const tex = signTexture('PIT STOP', '#e2362b', '#ffffff', '#1a1220');
+      const signMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.2 });
+      this.signMat = signMat;
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.3, 2.4, 12), [signMat, kit.dark, kit.dark, kit.dark, kit.dark, kit.dark]);
+      sign.position.set(GX + 4.2, 6.2, 0);
+      sign.applyMatrix4(basis);
+      sign.castShadow = true;
+      this.group.add(sign);
     }
+    this.sparkles = []; // world points where a new wheel has just gone on (for a twinkle); the game empties it
+  }
 
+  // A race with stops to come (on) or none: either way the crews wait inside.
+  prepare() {
+    this.stop();
+  }
+  clear() {
+    this.stop();
+  }
+
+  // Car `car` has been called in to box `slot` (its stop: run).
+  call(slot, car, run, audio) {
+    const crew = this.crews[slot];
+    this.boards[slot].material.color.set(car.spec.color);
+    this.boards[slot].material.emissive.set(car.spec.color).multiplyScalar(0.25);
+    return crew.start(car, run, audio);
+  }
+
+  update(dt, t) {
+    for (let k = 0; k < this.n; k++) {
+      const crew = this.crews[k];
+      if (!crew.show) continue;
+      crew.update(dt, t);
+      for (const p of crew.sparkles) this.sparkles.push(p);
+      crew.sparkles.length = 0;
+      if (!crew.show) this._idle(k);
+    }
+    this.batch.update();
+  }
+
+  _idle(k) {
+    this.boards[k].material.color.set(BOARD_IDLE);
+    this.boards[k].material.emissive.set(0x000000);
+  }
+
+  // Everyone back inside, every wheel back on its car.
+  stop() {
+    for (let k = 0; k < this.n; k++) {
+      this.crews[k].stop();
+      this._idle(k);
+    }
+    this.sparkles.length = 0;
+    this.batch.update();
+  }
+
+  // The track is being taken down: what is not in the scene (a sign face not
+  // showing, the shared textures) has to be let go of by hand.
+  dispose() {
+    this.stop();
+    this.batch.dispose();
+    for (const m of Object.values(this.kit.signs)) { m.map.dispose(); m.dispose(); }
+  }
+}
+
+const BOARD_IDLE = 0x5b5f6b;
+
+// Materials the garages and every crew's kit share.
+function kitMaterials() {
+  const face = (text, bg) => { const t = roundSign(text, bg); return new THREE.MeshStandardMaterial({ map: t, roughness: 0.5, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.25 }); };
+  return {
+    concrete: new THREE.MeshStandardMaterial({ color: 0xc9c4bb, roughness: 0.9 }),
+    wallMat: new THREE.MeshStandardMaterial({ color: 0xf2efe8, roughness: 0.8 }),
+    dark: new THREE.MeshStandardMaterial({ color: 0x2a2730, roughness: 0.9 }),
+    red: new THREE.MeshStandardMaterial({ color: 0xe2362b, roughness: 0.5 }),
+    steel: new THREE.MeshStandardMaterial({ color: 0x8a909a, roughness: 0.4, metalness: 0.7 }),
+    chrome: new THREE.MeshStandardMaterial({ color: 0xd9dee6, roughness: 0.22, metalness: 0.9 }),
+    // the lollipop: STOP on a pole, GO when the car may leave
+    signs: { stop: face('STOP', '#e2362b'), go: face('GO', '#2fb24f') },
+  };
+}
+
+// The apron: flat concrete from the lane's far edge back under the garages,
+// following the road, with a skirt down its outer edge and its ends.
+function apronGeometry(track, s0, s1, latA, latB) {
+  const F = Track.frame(), pos = [], idx = [];
+  const n = Math.ceil((s1 - s0) / 2), Y = 0.04, DOWN = -1.6;
+  for (let k = 0; k <= n; k++) {
+    const s = s0 + ((s1 - s0) * k) / n;
+    track.sample(s, F);
+    for (const [lat, y] of [[latA, Y], [latB, Y], [latB - 0.3, DOWN]]) {
+      pos.push(F.pos.x + F.side.x * lat + F.up.x * y, F.pos.y + F.up.y * y, F.pos.z + F.side.z * lat + F.up.z * y);
+    }
+    if (k < n) {
+      const i = k * 3;
+      idx.push(i, i + 4, i + 1, i, i + 3, i + 4, i + 1, i + 5, i + 2, i + 1, i + 4, i + 5);
+    }
+  }
+  // the two ends, down to the ground
+  for (const [k, flip] of [[0, false], [n, true]]) {
+    track.sample(s0 + ((s1 - s0) * k) / n, F);
+    const b = pos.length / 3;
+    for (const [lat, y] of [[latA, Y], [latB, Y], [latA, DOWN], [latB, DOWN]]) {
+      pos.push(F.pos.x + F.side.x * lat + F.up.x * y, F.pos.y + F.up.y * y, F.pos.z + F.side.z * lat + F.up.z * y);
+    }
+    if (flip) idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+    else idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+// The shapes of a crew's kit, shared by every crew (so that each is drawn
+// with the others': see batch.js).
+let KIT = null;
+function kitShapes() {
+  return (KIT ??= {
+    gunBody: new THREE.CylinderGeometry(0.05, 0.056, 0.2, 10).rotateX(Math.PI / 2).translate(0, 0, 0.05),
+    gunNose: new THREE.CylinderGeometry(0.024, 0.034, 0.16, 10).rotateX(Math.PI / 2).translate(0, 0, 0.22),
+    gunGrip: new THREE.BoxGeometry(0.05, 0.13, 0.055).translate(0, -0.08, -0.02),
+    deck: new THREE.BoxGeometry(0.34, 0.07, 0.95),
+    pad: new THREE.BoxGeometry(0.26, 0.05, 0.22),
+    caster: new THREE.CylinderGeometry(0.06, 0.06, 0.05, 10).rotateZ(Math.PI / 2),
+    bar: new THREE.CylinderGeometry(0.022, 0.022, JACK_BAR, 8).translate(0, JACK_BAR / 2, 0),
+    grip: new THREE.CylinderGeometry(0.028, 0.028, 0.5, 8).rotateZ(Math.PI / 2).translate(0, JACK_BAR, 0),
+    pole: new THREE.CylinderGeometry(0.02, 0.02, 1.75, 8).translate(0, 0.875, 0),
+    rim: new THREE.CylinderGeometry(0.33, 0.33, 0.03, 28).rotateX(Math.PI / 2),
+    face: new THREE.CircleGeometry(0.32, 28).translate(0, 0, 0.017),
+  });
+}
+
+// One box's crew of six and their kit (wheel guns, jack, lollipop), in the
+// box's own frame. They wait inside their garage until their car is called in.
+export class PitCrew {
+  constructor(track, s, kit = kitMaterials()) {
+    this.track = track;
+    this.s = s; // the box, along the lap
+    this.group = new THREE.Group();
+    const f = track.sample(s, Track.frame());
+    const basis = new THREE.Matrix4().makeBasis(f.side, f.up, f.tan).setPosition(f.pos);
+    this.basis = basis;
+    const { dark, red, steel, chrome, wallMat } = kit;
     // --- the crew and their kit live in the box's own frame
     const root = (this.root = new THREE.Group());
     basis.decompose(root.position, root.quaternion, root.scale);
     root.position.addScaledVector(f.up, PAVING); // on the paving, like the car
     this.group.add(root);
     this.mats = crewMaterials();
-    const homeX = gx + 5.3;
+    // they wait inside the garage, out of sight in the dark, and come running out
+    const homeX = GX + 2.2;
     // four wheel changers (one per wheel, in the car's wheel order: front-left,
     // front-right, rear-left, rear-right), the jack man and the lollipop man
     this.crew = [0, 1, 2, 3, 'jack', 'lolly'].map((job, i) => {
       const fig = new Figure(this.mats, { scale: 1.08 });
       fig.group.visible = false;
       root.add(fig.group);
-      return { fig, job, home: new THREE.Vector3(homeX, 0, -4.2 + i * 1.65), pos: new THREE.Vector3(), yaw: Math.PI / 2, ph: i * 1.7 };
+      return { fig, job, home: new THREE.Vector3(homeX - (i % 2) * 0.9, 0, -3.6 + i * 1.45), pos: new THREE.Vector3(), yaw: Math.PI / 2, ph: i * 1.7 };
     });
     // wheel guns: one for each changer's right hand
-    const chrome = new THREE.MeshStandardMaterial({ color: 0xd9dee6, roughness: 0.22, metalness: 0.9 });
-    const gunBody = new THREE.CylinderGeometry(0.05, 0.056, 0.2, 10).rotateX(Math.PI / 2).translate(0, 0, 0.05);
-    const gunNose = new THREE.CylinderGeometry(0.024, 0.034, 0.16, 10).rotateX(Math.PI / 2).translate(0, 0, 0.22);
-    const gunGrip = new THREE.BoxGeometry(0.05, 0.13, 0.055).translate(0, -0.08, -0.02);
+    const K = kitShapes();
     for (const c of this.crew.slice(0, 4)) {
       const gun = new THREE.Group();
-      gun.add(new THREE.Mesh(gunBody, red), new THREE.Mesh(gunNose, chrome), new THREE.Mesh(gunGrip, this.mats.dark));
+      gun.add(new THREE.Mesh(K.gunBody, red), new THREE.Mesh(K.gunNose, chrome), new THREE.Mesh(K.gunGrip, this.mats.dark));
       // the forearm points down its own -y: turn the gun to point along it
       gun.rotation.x = Math.PI / 2;
       gun.position.set(0, -0.07, 0.03);
@@ -448,32 +624,29 @@ export class PitBox {
     }
     // the jack: a low trolley that slides under the tail, with a long handle
     const jack = (this.jack = new THREE.Group());
-    const steel = new THREE.MeshStandardMaterial({ color: 0x8a909a, roughness: 0.4, metalness: 0.7 });
     const jm = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; jack.add(m); return m; };
-    jm(new THREE.BoxGeometry(0.34, 0.07, 0.95), red, 0, 0.1, 0.42);
-    jm(new THREE.BoxGeometry(0.26, 0.05, 0.22), steel, 0, 0.16, 0.8); // the pad under the car
-    for (const [x, z] of [[-0.19, 0.08], [0.19, 0.08], [-0.19, 0.82], [0.19, 0.82]]) {
-      jm(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 10).rotateZ(Math.PI / 2), dark, x, 0.06, z);
-    }
+    jm(K.deck, red, 0, 0.1, 0.42);
+    jm(K.pad, steel, 0, 0.16, 0.8); // the pad under the car
+    for (const [x, z] of [[-0.19, 0.08], [0.19, 0.08], [-0.19, 0.82], [0.19, 0.82]]) jm(K.caster, dark, x, 0.06, z);
     this.jackHandle = new THREE.Group();
     this.jackHandle.position.set(0, 0.13, 0);
     jack.add(this.jackHandle);
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, JACK_BAR, 8).translate(0, JACK_BAR / 2, 0), steel);
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.5, 8).rotateZ(Math.PI / 2).translate(0, JACK_BAR, 0), dark);
+    const bar = new THREE.Mesh(K.bar, steel);
+    const grip = new THREE.Mesh(K.grip, dark);
     bar.castShadow = true;
     this.jackHandle.add(bar, grip);
     jack.visible = false;
     root.add(jack);
     // the lollipop: STOP on a pole, GO when the car may leave
     const lolly = (this.lolly = new THREE.Group());
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.75, 8).translate(0, 0.875, 0), steel);
-    const face = (text, bg) => { const t = roundSign(text, bg); return new THREE.MeshStandardMaterial({ map: t, roughness: 0.5, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.25 }); };
-    this.signs = { stop: face('STOP', '#e2362b'), go: face('GO', '#2fb24f') };
+    const pole = new THREE.Mesh(K.pole, steel);
+    this.signs = kit.signs;
     // a face each way, so the word reads the right way round from both sides
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.03, 28).rotateX(Math.PI / 2), wallMat);
+    const rim = new THREE.Mesh(K.rim, wallMat);
     rim.castShadow = true;
     this.faces = [0, Math.PI].map((turn) => {
-      const m = new THREE.Mesh(new THREE.CircleGeometry(0.32, 28).translate(0, 0, 0.017).rotateY(turn), this.signs.stop);
+      const m = new THREE.Mesh(K.face, this.signs.stop);
+      m.rotation.y = turn;
       rim.add(m);
       return m;
     });
@@ -485,29 +658,21 @@ export class PitBox {
 
     this.show = null;
     this.lift = 0; // how high the jack has the car, metres
+    this.gain = 1; // how loud their work is (the game turns down crews far from the camera)
     this.sparkles = []; // world points where a new wheel has just gone on (for a twinkle); the game empties it
-    this.wave = 0; // seconds of cheering left after the car has gone
+    this.stop();
   }
 
-  // The 3-lap race: the crew stand outside the garage, in the car's colours.
-  prepare(car) {
-    this.stop();
-    this.mats.suit.color.set(car.spec.color);
-    for (const c of this.crew) {
-      c.fig.group.visible = true;
-      c.pos.copy(c.home);
-      c.yaw = Math.PI / 2;
-      c.state = 'home';
-      this._put(c, POSES.stand);
-    }
-    this.crewOut = true;
-  }
-
-  // No pit stop in this race: nobody about.
-  clear() {
-    this.stop();
-    for (const c of this.crew) c.fig.group.visible = false;
-    this.crewOut = false;
+  // The old wheel comes off the car (once): a copy of it is what the changer
+  // carries and lays down, and the car's own is hidden until the new one is on.
+  _takeOff(wh, w) {
+    if (wh.stage >= 2) return;
+    wh.stage = 2;
+    w.pivot.rotation.z = 0;
+    wh.old = w.pivot.clone();
+    wh.old.rotation.set(0, 0, 0);
+    this.root.add(wh.old);
+    w.pivot.visible = false;
   }
 
   _put(c, pose) {
@@ -516,10 +681,11 @@ export class PitBox {
     c.fig.pose(pose);
   }
 
-  // car: the player's Car. run: the PitRun under way.
+  // car: the Car coming in. run: its stop (pitlane.js), the clock they work
+  // to: t, tIn, tLaunch, phase, done.
   start(car, run, audio) {
-    if (!this.crewOut) this.prepare(car);
     this.stop();
+    this.mats.suit.color.set(car.spec.color);
     const middle = (Math.max(...car.wheels.map((w) => w.home.z)) + Math.min(...car.wheels.map((w) => w.home.z))) / 2;
     const wheels = car.wheels.map((w, i) => {
       const side = Math.sign(w.home.x);
@@ -546,9 +712,9 @@ export class PitBox {
       return { i, side, mid, hand, hw, work, ready, fresh, freshAt, old: null, oldAt, stage: 0, hub: new THREE.Vector3(PIT_LAT + w.home.x, car.R, w.home.z) };
     });
     this.show = { car, run, audio, wheels, went: false, dropped: false, jacked: false, after: 0 };
-    this.crew.forEach((c, k) => {
+    this.crew.forEach((c) => {
       c.from = c.pos.clone();
-      c.out = 0.12 + k * 0.09; // when he sets off, seconds into the run
+      c.out = NOT_YET; // when he sets off, seconds into the run (not known yet)
     });
     this.jack.visible = true;
     this.lolly.visible = true;
@@ -580,18 +746,24 @@ export class PitBox {
     const a = T - run.tIn; // seconds since the car stopped (negative on the way in)
     const x = T - run.tLaunch; // seconds since it launched
     const gone = run.phase === 'out' || run.done;
+    const goAt = run.tLaunch - run.tIn - GO_LEAD; // when the lollipop says GO, seconds after the stop
+    const audio = sh.audio && this.gain > 0.02 ? sh.audio : null, gain = this.gain;
+    // out of the garage in good time for the car (one after another)
+    if (this.crew[0].out === NOT_YET && T >= run.tIn - CREW_LEAD) this.crew.forEach((c, k) => { c.out = T + k * 0.09; });
+    // out of sight in the garage until he sets off (a shadow would give him away)
+    if (!gone) for (const c of this.crew) c.fig.group.visible = T >= c.out;
 
     // --- the jack
     const up = ease(JACK.up, JACK.upEnd, a) * (1 - ease(JACK.down, JACK.downEnd, a));
     this.lift = gone ? 0 : up * JACK_LIFT;
     if (a > JACK.up && !sh.jacked) {
       sh.jacked = true; // a hiss as it goes up
-      if (sh.audio) sh.audio.noiseBurst({ dur: 0.32, vol: 0.16, f0: 1400, f1: 3200, f2: 900, q: 0.7, attack: 0.02 });
+      if (audio) audio.noiseBurst({ dur: 0.32, vol: 0.16 * gain, f0: 1400, f1: 3200, f2: 900, q: 0.7, attack: 0.02 });
     }
     if (a > JACK.downEnd && !sh.dropped) {
       sh.dropped = true; // and a thump as it comes back down on its new wheels
       car.land();
-      if (sh.audio) sh.audio.noiseBurst({ dur: 0.26, vol: 0.3, f0: 130, f1: 400, f2: 90, q: 0.8, attack: 0.004 });
+      if (audio) audio.noiseBurst({ dur: 0.26, vol: 0.3 * gain, f0: 130, f1: 400, f2: 90, q: 0.8, attack: 0.004 });
     }
 
     // --- the four wheels and their changers
@@ -615,7 +787,7 @@ export class PitBox {
       } else if (lt < W.gun) {
         // gun on the nut: brrrt, and the wheel rattles
         pose = mixPose(POSES.kneel, POSES.gun, ease(W.kneel, W.kneel + 0.16, lt));
-        if (wh.stage === 0 && lt > W.kneel + 0.14) { wh.stage = 1; sh.audio && sh.audio.wrench(); }
+        if (wh.stage === 0 && lt > W.kneel + 0.14) { wh.stage = 1; audio && audio.wrench(0, gain); }
         w.pivot.rotation.z = wh.stage === 1 ? Math.sin(t * 95) * 0.035 : 0;
         gunOn = ease(W.kneel, W.kneel + 0.16, lt);
         this._grips(wh, c, _v.copy(wh.hub).setY(wh.hub.y + this.lift), 0, 0);
@@ -624,14 +796,7 @@ export class PitBox {
         // both hands on it, and off it comes
         const q = ease(W.gun, W.pull, lt);
         pose = mixPose(mixPose(POSES.gun, POSES.grip, ease(0, 0.4, q), _pa), POSES.pull, ease(0.4, 1, q));
-        if (wh.stage < 2) {
-          wh.stage = 2;
-          w.pivot.rotation.z = 0;
-          wh.old = w.pivot.clone();
-          wh.old.rotation.set(0, 0, 0);
-          this.root.add(wh.old);
-          w.pivot.visible = false;
-        }
+        this._takeOff(wh, w);
         wh.old.position.copy(wh.hub).setX(wh.hub.x + wh.side * 0.5 * ease(0.4, 1, q));
         wh.old.position.y += this.lift;
         gunOn = 1 - ease(0, 0.25, q);
@@ -641,6 +806,7 @@ export class PitBox {
       } else if (lt < W.down) {
         // swing round and lay the old one down, flat, beside him
         const q = ease(W.pull, W.down, lt);
+        this._takeOff(wh, w); // (if he got to it late, it comes off now)
         pose = mixPose(POSES.pull, turned(-wh.hand, _pt, 0.8), q);
         _v.copy(wh.hub).setX(wh.hub.x + wh.side * 0.5);
         _v.y += this.lift;
@@ -652,6 +818,7 @@ export class PitBox {
         holdL = holdR = 1;
       } else if (lt < W.turn) {
         // round the other way for the new one
+        this._takeOff(wh, w);
         if (wh.stage < 3) { wh.stage = 3; wh.old.position.copy(wh.oldAt); wh.old.rotation.z = wh.side * Math.PI / 2; }
         const q = ease(W.down, W.turn, lt);
         pose = mixPose(turned(-wh.hand, _pb, 0.8), turned(wh.hand, _pt, 0.45), q);
@@ -683,7 +850,7 @@ export class PitBox {
           wh.stage = 4;
           wh.fresh.visible = false;
           w.pivot.visible = true;
-          sh.audio && sh.audio.wrench();
+          audio && audio.wrench(0, gain);
         }
         pose = mixPose(POSES.grip, POSES.gun, ease(W.on, W.on + 0.14, lt));
         w.pivot.rotation.z = Math.sin(t * 95) * 0.03;
@@ -696,10 +863,10 @@ export class PitBox {
         if (wh.stage < 5) {
           wh.stage = 5;
           w.pivot.rotation.z = 0;
-          sh.audio && sh.audio.ding();
+          audio && audio.ding(0, gain);
           this.sparkles.push(w.pivot.getWorldPosition(new THREE.Vector3()));
         }
-        const back = ease(JACK.down - 0.05, GO_AT + 0.1, a);
+        const back = ease(JACK.down - 0.05, SERVICE - GO_LEAD + 0.1, a);
         pose = mixPose(mixPose(POSES.gun, POSES.done, ease(W.tight, W.tight + 0.18, lt), _pa), POSES.ready, back);
         c.pos.lerpVectors(wh.work, wh.ready, back);
         gunOn = holdL = 1 - ease(W.tight, W.tight + 0.18, lt);
@@ -759,8 +926,8 @@ export class PitBox {
     {
       const c = this.crew[5], sp = this.spots;
       const go = ease(c.out, c.out + 1.5, T);
-      const up = ease(GO_AT, GO_AT + 0.22, a);
-      if (!gone) c.pos.lerpVectors(c.from, sp.lolly, go).lerp(sp.lollyClear, ease(GO_AT + 0.05, GO_AT + 0.4, a));
+      const up = ease(goAt, goAt + 0.22, a);
+      if (!gone) c.pos.lerpVectors(c.from, sp.lolly, go).lerp(sp.lollyClear, ease(goAt + 0.05, goAt + 0.4, a));
       const face = Math.PI + 0.35; // back down the lane, towards the car
       let pose, yaw = face;
       if (go < 1) {
@@ -791,7 +958,7 @@ export class PitBox {
       f.reach(f.armL, _v.copy(pole.position).addScaledVector(_v2, along + 0.22));
     }
 
-    // everyone home and the car long gone: back to standing about
+    // everyone back inside and the car long gone: out of sight till next time
     if (run.done && x > 7) this.stop();
   }
 
@@ -836,16 +1003,24 @@ export class PitBox {
       return mixPose(runPose(c.ph, 0.45), POSES.stand, ease(0.9, 1, walk));
     }
     c.yaw = Math.PI / 2;
+    c.fig.group.visible = false; // back inside
     return POSES.stand;
   }
 
-  // Put everything back as it was: wheels on, kit away, crew standing at the garage.
+  // Put everything back as it was: wheels on, kit away, crew inside the garage.
   stop() {
     const sh = this.show;
     this.lift = 0;
     this.sparkles.length = 0;
     this.jack.visible = false;
     this.lolly.visible = false;
+    for (const c of this.crew) {
+      c.pos.copy(c.home);
+      c.yaw = Math.PI / 2;
+      c.state = 'home';
+      this._put(c, POSES.stand);
+      c.fig.group.visible = false;
+    }
     if (!sh) return;
     for (const w of sh.car.wheels) {
       w.pivot.visible = true;
@@ -857,20 +1032,7 @@ export class PitBox {
       if (wh.old) this.root.remove(wh.old);
       this.root.remove(wh.fresh);
     }
-    for (const c of this.crew) {
-      c.pos.copy(c.home);
-      c.yaw = Math.PI / 2;
-      c.state = 'home';
-      this._put(c, POSES.stand);
-    }
     this.show = null;
-  }
-
-  // The track is being taken down: the sign face that is not showing is not
-  // in the scene, so it has to be let go of by hand.
-  dispose() {
-    this.stop();
-    for (const m of Object.values(this.signs)) { m.map.dispose(); m.dispose(); }
   }
 
   // The camera for the stop, as one take: `out` comes in holding the racing
