@@ -9,10 +9,10 @@ import { TRACKS, THEMES, trackById } from './tracks.js';
 import { Minimap } from './minimap.js';
 import { buildSky, buildWorld } from './world.js';
 import { FoamWall, PitBox, GoldRing, FallingBranch, PIT_LAT, PAVING } from './props.js';
-import { PitRun, GiveWay, entryDue, drawnHeight, rivalHeight, LANE_FROM, LANE_TO } from './pitstop.js';
+import { LANE_FROM, LANE_TO, BOX_GAP, PitLane } from './pitlane.js';
 import { ROAD_HALF, LAT_MAX } from './course.js';
 import { Car, CAR_SPECS, RAINBOW } from './car.js';
-import { Race, PLAYER_VMAX, BOOST_V, START_S } from './race.js';
+import { Race, PLAYER_VMAX, BOOST_V, START_S, MUD_SLIP_TIME } from './race.js';
 import { AudioSys, musicLevel } from './audio.js';
 import { Announcer } from './announcer.js';
 import { Commentator, allLines, linesFor, cupWinLines } from './commentary.js';
@@ -124,15 +124,19 @@ function loadLevel(id) {
   const t = new Track(def.points);
   const theme = THEMES[def.theme];
   group.add(t.buildMeshes(aniso, theme));
-  const pitBox = def.course.pit ? new PitBox(t, def.course.pit) : null;
+  const pitBox = def.course.pit ? new PitBox(t, def.course.pit, N) : null;
   const branches = (def.course.branches || []).map((b) => new FallingBranch(t, b));
   // keep cacti, trees and rocks out of the pit garage and hero branch trees
   const keepOut = [];
   let lane = null; // the pit lane, as [from, to] along the lap
   if (pitBox) {
-    const ps = def.course.pit.s, f = t.sample(ps, Track.frame());
-    const c = f.pos.clone().addScaledVector(f.side, PIT_LAT - 7);
-    keepOut.push({ x: c.x, z: c.z, r: 24 });
+    const ps = def.course.pit.s, f = Track.frame();
+    // the row of garages, one a car
+    for (let k = -1; k <= N; k++) {
+      t.sample(ps + PitLane.boxOffset(k, N), f);
+      const c = f.pos.clone().addScaledVector(f.side, PIT_LAT - 11);
+      keepOut.push({ x: c.x, z: c.z, r: BOX_GAP });
+    }
     lane = [ps - LANE_FROM, ps + LANE_TO];
   }
   for (const b of branches) {
@@ -200,6 +204,7 @@ const G = {
   com: null, // the announcer's script for this race
   input: { up: false, down: false, left: false, right: false },
   pitch: new Float32Array(N),
+  weave: new Float32Array(N).fill(1), // how much of its gentle side to side each rival is doing (none in the pit lane)
   camLat: 0,
   camY: 0,
   shake: 0,
@@ -222,10 +227,8 @@ const G = {
   laps: [2, 3].includes(+params.get('laps')) ? +params.get('laps') : saved.laps === 3 ? 3 : 2,
   view: (params.get('view') || saved.view) === 'eyes' ? 'eyes' : 'chase', // 'eyes' = race from inside the car
   mud: new Float32Array(N), // how muddy each car is, 0..1
-  pit: null, // the pit stop under way (a PitRun), or null
+  pit: null, // the player's pit stop while it is on (pitlane.js), or null
   pitStage: '',
-  drawS: new Float32Array(N), // where along the race each car is drawn (a pit stop moves them)
-  give: new GiveWay(N, LAT_MAX), // rivals make room for the car you see in a pit stop
   ringLap: 0, // the lap the player last flew through the golden ring
   ringAt: -1, // race time of the first ring, for the "press space" tip
   usedBank: false,
@@ -243,10 +246,7 @@ const TRACK_IDS = TRACKS.map((t) => t.id);
 if (G.mode === 'cup' && !params.get('track')) G.trackId = G.cupTracks[0];
 G.selLat = laneOffset(G.sel);
 
-const F = Track.frame(), FA = Track.frame(), FB = Track.frame(), FP = Track.frame();
-// The player's car as you see it during a pit stop: the rules car waits at the
-// box (see pitstop.js) while this one drives in, stops and launches.
-const seen = { s: 0, lat: 0, v: 0, a: 0, latV: 0, stopped: 0, yaw: 0 };
+const F = Track.frame(), FA = Track.frame(), FB = Track.frame();
 const V = new THREE.Vector3(), V2 = new THREE.Vector3(), FWD = new THREE.Vector3(), CAM_DIR = new THREE.Vector3();
 
 // ------------------------------------------------------------------ camera
@@ -363,15 +363,14 @@ function updateCamera(dt) {
     }
   } else if (G.state === 'race') {
     // the camera follows the player's steering and jumps, a touch behind
-    const q = G.pit ? seen : p;
-    G.camLat = damp(G.camLat, q.lat, G.pit ? 12 : 5, dt); // quicker in the pit lane: the car goes a long way sideways
+    G.camLat = damp(G.camLat, p.lat, G.pit ? 12 : 5, dt); // quicker in the pit lane: the car goes a long way sideways
     G.camY = damp(G.camY, G.pit ? 0 : p.y, 9, dt);
-    racePose(want, q.s, G.camLat, q.v, G.camY);
+    racePose(want, p.s, G.camLat, p.v, G.camY);
     // a pit stop swings it round to watch the crew, and back, in the same shot
     // a screen between square and 16:9 (an iPad on its side, a folding phone
     // opened out) is not upright, but it is narrower than the 16:9 the pit
     // camera was set up for: stand back for it too
-    if (G.pit) level.pitBox.cameraPose(want, G.time, Math.max(portraitWiden(), clamp(1.68 / camera.aspect, 1, 1.5)));
+    if (G.pit) level.pitBox.crews[G.pit.slot].cameraPose(want, G.time, Math.max(portraitWiden(), clamp(1.68 / camera.aspect, 1, 1.5)));
   } else if (G.state === 'cup') {
     ceremonyPose(want, dt);
   } else if (G.state === 'finish') {
@@ -668,12 +667,7 @@ function startGrid(glide = G.state === 'select') {
   show(ui.cupChip, !!cup);
   if (cup) { $('cupNo').textContent = cup.race; $('cupOf').textContent = cup.races; }
   announcer.prefetch(linesFor(ALL_LINES, CAR_SPECS[G.sel].name, level.def.name).map((l) => l.text));
-  abortPit();
-  // the crew wait outside the garage when there is a stop to come
-  if (level.pitBox) {
-    if (G.race.pitLap) level.pitBox.prepare(cars[G.sel]);
-    else level.pitBox.clear();
-  }
+  abortPit(); // the crews wait in their garages
   cars.forEach((c) => { c.root.visible = true; });
   show(ui.speedo, true);
   G.mud.fill(0);
@@ -695,6 +689,7 @@ function startGrid(glide = G.state === 'select') {
   G.shake = 0;
   G.steered = false;
   G.pitch.fill(0);
+  G.weave.fill(1);
   document.body.classList.add('racing');
   show(ui.select, false); show(ui.hud, false); show(ui.finish, false); show(ui.touch, false); show(ui.count, false); show(ui.cupScreen, false);
   endCeremony();
@@ -748,27 +743,15 @@ function finishRace() {
   camBlend(1.4);
 }
 
-// Lap 2 of 3, the pit stop, in one take: the car you see peels off into the
-// pit lane and brakes to its marks, the crew change the wheels while the others
-// race past, and it launches back out. The rules only freeze at the box and
-// carry on from the same state (pitstop.js says where to draw everyone).
-const pitAt = () => (G.race.pitLap - 1) * track.length + level.def.course.pit.s;
-const pitDue = () =>
-  G.state === 'race' && !G.pit && level.pitBox && G.race.pitLap && !G.race.pitDone && entryDue(G.race.player, pitAt());
-// the speed on the screen: the car you see
-const shownV = () => (G.pit ? seen.v : G.race.player.v);
+// Lap 2 of 3: every car makes a pit stop (pitlane.js). Yours is one take:
+// the camera swings round to watch your crew, and back for the launch.
+// the speed on the screen
+const shownV = () => G.race.player.v;
 
+// You have been called in.
 function startPit() {
-  const at = pitAt();
-  const box = track.sample(at, FP).pos.clone();
-  // how far the road at race distance s is from the box, as the crow flies
-  const distance = (s) => track.sample(s, FP).pos.distanceTo(box);
-  G.pit = new PitRun(G.race.player, { at, boxLat: PIT_LAT, L: track.length, distance });
-  G.give.reset();
+  G.pit = G.race.pitRun;
   G.pitStage = 'in';
-  seen.yaw = G.race.player.yaw;
-  G.pit.pose(G.race.player, seen);
-  level.pitBox.start(cars[G.sel], G.pit, audio);
   if (eyesOn()) camBlend(0.7); // out through the windshield to watch
   show(ui.touch, false);
   ui.hint.classList.remove('on');
@@ -776,33 +759,10 @@ function startPit() {
   audio.blip();
 }
 
-// Once a frame during the stop, before the rules are stepped. Returns 'done'
-// on the last frame of the run.
-function tickPit(dt) {
-  const run = G.pit;
-  const what = run.advance(dt);
-  if (what === 'resume') G.race.endPit();
-  if (run.phase === 'out' && G.pitStage !== 'out') {
-    G.pitStage = 'out';
-    banner('GO GO GO!');
-    audio.countBeep(true);
-    audio.cheer(2, 0.3);
-  }
-  return what;
-}
-
-// Where the car you see is, after the rules have been stepped.
-function syncSeen(dt) {
-  G.pit.pose(G.race.player, seen);
-  // nose into the turn as it crosses to the lane and back
-  seen.yaw = damp(seen.yaw, clamp(Math.atan2(seen.latV, Math.max(seen.v, 9)), -0.4, 0.4), 12, dt);
-}
-
-// The car you see and the rules car are one again: back to the player.
+// You are back on the road: back to the player.
 function endPit() {
   G.pit = null;
   G.pitStage = '';
-  cars.forEach((c) => c.root.scale.setScalar(1));
   if (eyesOn() && G.state === 'race') camBlend(0.6); // and back in behind the wheel
   show(ui.touch, G.state === 'race');
 }
@@ -810,7 +770,6 @@ function endPit() {
 // Leaving the race part way through a stop (a new race, the pick screen).
 function abortPit() {
   if (G.pit) endPit();
-  G.give.reset();
   if (level && level.pitBox) level.pitBox.stop();
 }
 
@@ -1222,8 +1181,6 @@ function handleEvents() {
   for (const e of race.events) {
     const i = e.car.index, car = cars[i];
     const isP = e.car.isPlayer;
-    // during a pit stop the rules car is out of sight: what happens to it is not shown
-    if (isP && G.pit && e.type !== 'pit') continue;
     if (G.com) G.com.event(e, race);
     const near = car.root.position.distanceToSquared(camera.position) < 120 * 120;
     if (e.type === 'boost' && isP) {
@@ -1290,8 +1247,8 @@ function handleEvents() {
       if (near) mudBurst(car, 45);
       if (isP) {
         audio.splat();
-        G.shake = Math.max(G.shake, 0.35);
-        if (G.state === 'race') { banner('SPLAT!'); mudOnScreen(); }
+        G.shake = Math.max(G.shake, 0.45);
+        if (G.state === 'race') { banner('MUD SLIP!'); mudOnScreen(); }
       }
     } else if (e.type === 'branchFall') {
       const bp = level.branches[e.branch.index];
@@ -1312,9 +1269,15 @@ function handleEvents() {
         G.shake = Math.max(G.shake, 0.45);
         if (G.state === 'race') banner('BUMP!');
       }
-    } else if (e.type === 'pit' && isP) {
-      if (!G.pit) startPit(); // the turn-in normally comes first
-      G.pit.freeze(race.cars, e.car);
+    } else if (e.type === 'pit') {
+      // called in: the crew of the box it is given come out for it
+      if (level.pitBox) level.pitBox.call(e.slot, car, e.car.pit, audio);
+      if (isP && G.state === 'race') startPit();
+    } else if (e.type === 'pitGo' && isP && G.state === 'race') {
+      G.pitStage = 'out';
+      banner('GO GO GO!');
+      audio.countBeep(true);
+      audio.cheer(2, 0.3);
     }
   }
   race.events.length = 0;
@@ -1412,51 +1375,35 @@ function updateGrid() {
 }
 
 function updateCars(dt) {
-  const race = G.race, run = G.pit;
+  const race = G.race;
   camera.getWorldDirection(CAM_DIR); // so cars behind the camera can skip repainting their faces
   const pre = G.state === 'grid';
   for (let i = 0; i < N; i++) {
     const car = cars[i];
     const rc = race ? race.cars[i] : null;
     const spot = G.state === 'cup' ? G.ceremony.spot(i) : null; // on the podium
-    // In a pit stop your car is drawn from the run, and while the rules wait
-    // the others race on by themselves (away: where along the race).
-    const mine = !!run && i === G.sel;
-    const away = run && !mine ? run.rivalS(i) : null;
-    const hold = away === null ? 1 : run.rivalHold(i);
-    let s = spot ? spot.s : mine ? seen.s : away !== null ? away : rc ? rc.s : START_S;
-    const v = mine ? seen.v : rc ? rc.v : 0;
-    const wander = rc && rc.isPlayer ? 0 : Math.sin(G.time * 0.55 + i * 1.7) * 0.13 * clamp(v / 25, 0, 1);
-    // In a pit stop the rivals make room for the car you see (the rules only
-    // know about the one you don't): a little sideways, or held back along the road.
-    const giving = !!rc && !mine && !spot;
-    if (giving) {
-      G.give.step(i, s, rc.lat + wander, run ? seen : null, dt, race.player);
-      s += G.give.lag[i];
-    }
-    G.drawS[i] = s;
+    // a car in the pit lane, with its stop (pitlane.js): from the call until it is back on the road
+    const stop = rc && race.inLane(rc) ? rc.pit : null;
+    const s = spot ? spot.s : rc ? rc.s : START_S;
+    const v = rc ? rc.v : 0;
+    // rivals weave a little; not in the pit lane, and easing out of it and back in, not in one frame
+    G.weave[i] = damp(G.weave[i], stop ? 0 : 1, 3, dt);
+    const wander = !rc || rc.isPlayer ? 0 : Math.sin(G.time * 0.55 + i * 1.7) * 0.13 * clamp(v / 25, 0, 1) * G.weave[i];
     track.sample(s, F);
     const curv = track.curvatureAt(s);
-    G.pitch[i] = damp(G.pitch[i], rc && !mine ? rc.pitch * hold : 0, 14, dt);
+    G.pitch[i] = damp(G.pitch[i], rc ? rc.pitch : 0, 14, dt);
     if (spot) car.place(F, spot.lat, spot.y, 0, 0, spot.y);
-    else if (mine) {
-      // off the road it is on the pit lane's paving, and on its marks, on the jack
-      const paving = PAVING * smoothstep(ROAD_HALF + 0.2, ROAD_HALF + 1.2, -seen.lat);
-      car.place(F, seen.lat, paving + level.pitBox.lift, seen.yaw, 0, paving);
-    } else {
-      let lat = (rc ? rc.lat : laneOffset(i)) + wander, y = rc ? rc.y : 0, ground = rc ? rc.ground : 0;
-      if (away !== null) {
-        const ramp = level.def.course.ramp;
-        y = rivalHeight(ramp, G.race.lapS(s), G.race.lapS(rc.s), rc, hold);
-        ground = Math.min(drawnHeight(ramp, G.race.lapS(s), rc.lat, rc.v), y);
-      }
-      car.place(F, lat + (giving ? G.give.dodge[i] : 0), y, rc ? rc.yaw * hold : 0, G.pitch[i], ground);
+    else {
+      const lat = (rc ? rc.lat : laneOffset(i)) + wander;
+      // off the road it is on the pit lane's paving, and on its marks, up on the jack
+      const paving = PAVING * smoothstep(ROAD_HALF + 0.2, ROAD_HALF + 1.2, -lat);
+      const lift = stop && level.pitBox ? level.pitBox.crews[stop.slot].lift : 0;
+      const y = rc ? rc.y : 0, ground = rc ? rc.ground : 0;
+      car.place(F, lat, y + paving + lift, rc ? rc.yaw : 0, G.pitch[i], ground + paving);
     }
-    // a rival shrinks away and grows back round the one jump nobody should see
-    if (run) car.root.scale.setScalar(mine ? 1 : Math.max(0.001, run.rivalShow(i)));
     // mud wears off as you drive, and the crew wipe it off
-    if (mine) { if (run.phase === 'service') G.mud[i] = Math.max(0, G.mud[i] - dt * 0.4); }
-    else if (rc && rc.inMud) G.mud[i] = 1;
+    if (stop && stop.phase === 'service') G.mud[i] = Math.max(0, G.mud[i] - dt * 0.4);
+    else if (rc && (rc.inMud || rc.slipT > 0)) G.mud[i] = 1;
     else if (G.state === 'race' || G.state === 'finish') G.mud[i] = Math.max(0, G.mud[i] - dt * 0.11);
     car.setMud(Math.min(1, G.mud[i] * 1.4));
 
@@ -1470,9 +1417,9 @@ function updateCars(dt) {
     } else if (G.state === 'select' || G.state === 'cup') {
       G.revKick[i] = Math.max(0, G.revKick[i] - dt * 1.6);
       revT = G.revKick[i];
-    } else if (mine && run.phase === 'service') {
+    } else if (stop && stop.phase === 'service') {
       // ready to go: the engine blips as the last wheels go on
-      revT = smoothstep(run.tLaunch - 1.1, run.tLaunch - 0.1, run.t) * (0.35 + 0.3 * Math.sin(G.time * 16));
+      revT = smoothstep(stop.tLaunch - 1.1, stop.tLaunch - 0.1, stop.t) * (0.35 + 0.3 * Math.sin(G.time * 16 + i));
     }
     G.rev[i] = damp(G.rev[i], revT, revT > G.rev[i] ? 14 : 5, dt);
 
@@ -1480,28 +1427,27 @@ function updateCars(dt) {
     if (G.state === 'select') mood = i === G.sel ? 'grin' : 'calm';
     else if (spot) mood = i === G.ceremony.champ && G.ceremony.landed ? 'grin' : 'happy';
     else if (pre) mood = 'rev';
-    else if (mine) mood = run.phase === 'service' ? 'happy' : run.phase === 'out' ? 'fast' : seen.a < -4 ? 'brake' : 'race';
+    else if (stop) mood = stop.phase === 'service' ? 'happy' : stop.phase === 'out' ? 'fast' : rc.a < -4 ? 'brake' : 'race';
     else if (rc) {
       if (rc.finished) mood = 'happy';
-      else if (rc.braking) mood = 'brake';
+      else if (rc.braking || rc.slipT > 0) mood = 'brake';
       else mood = v > PLAYER_VMAX * 0.86 || rc.air ? 'fast' : 'race';
     }
     car.setMood(mood);
-    if (mine) {
-      const moving = run.phase !== 'service';
+    if (stop) {
       car.update(dt, G.time, {
-        v, a: moving ? seen.a : 0, latAcc: seen.latV * v * 0.03, curv: 0, steer: seen.yaw * 1.6,
-        rev: G.rev[i], braking: run.phase !== 'out' && (seen.a < -2 || v < 1), camPos: camera.position, camDir: CAM_DIR,
+        v, a: stop.phase === 'service' ? 0 : rc.a, latAcc: rc.latV * v * 0.03, curv: 0, steer: rc.yaw * 1.6,
+        rev: G.rev[i], braking: stop.phase !== 'out' && (rc.a < -2 || v < 1), camPos: camera.position, camDir: CAM_DIR,
       });
     } else {
       car.update(dt, G.time, {
         v,
-        a: rc ? rc.a * hold : 0,
-        latAcc: v * v * curv + (rc ? rc.latV * v * 0.025 : 0),
+        a: rc ? rc.a : 0,
+        latAcc: v * v * curv + (rc ? rc.latV * v * 0.025 + rc.slipYaw * v * 0.85 : 0),
         curv,
-        steer: rc ? rc.yaw * hold * 1.6 : 0,
+        steer: rc ? rc.yaw * 1.6 : 0,
         rev: G.rev[i],
-        braking: rc ? rc.braking && hold > 0.5 : false,
+        braking: rc ? rc.braking : false,
         camPos: camera.position,
         camDir: CAM_DIR,
       });
@@ -1512,24 +1458,27 @@ function updateCars(dt) {
 function updateFx(dt) {
   const race = G.race;
   if (race && (G.state === 'race' || G.state === 'finish')) {
-    const run = G.pit;
     for (let i = 0; i < N; i++) {
       const rc = race.cars[i], car = cars[i];
       if (car.root.position.distanceToSquared(camera.position) > 170 * 170) continue;
-      // in a pit stop: the car you see, and rivals drawn racing on while the rules wait
-      const mine = !!run && i === G.sel, away = !!run && !mine && run.rivalS(i) !== null;
-      const v = mine ? seen.v : rc.v;
-      if (rc.air && !mine && !away) continue;
-      if (rc.inMud && v > 3 && !mine && !away) {
+      const stop = race.inLane(rc) ? rc.pit : null; // in the pit lane
+      const v = rc.v;
+      if (rc.air) continue;
+      if (rc.inMud && v > 3) {
         G.mudAcc = (G.mudAcc || 0) + dt * 90;
         const n = Math.floor(G.mudAcc);
         G.mudAcc -= n;
         mudBurst(car, n, 0.8);
+      } else if (rc.slipT > 0 && v > 3) {
+        G.mudAcc = (G.mudAcc || 0) + dt * 40 * (rc.slipT / MUD_SLIP_TIME);
+        const n = Math.floor(G.mudAcc);
+        G.mudAcc -= n;
+        mudBurst(car, n, 0.65);
       }
       // wheelspin off the line, and again out of the pit box
-      const launch = mine ? run.phase === 'out' && run.t - run.tLaunch < 1.2 && v > 0.5 : race.time < 1.9 && v > 0.5;
-      const braking = mine ? run.phase === 'in' && seen.a < -11 : rc.braking && !away;
-      const smoke = launch || (braking && v > 8);
+      const launch = stop ? stop.phase === 'out' && stop.t - stop.tLaunch < 1.2 && v > 0.5 : race.time < 1.9 && v > 0.5;
+      const braking = stop ? stop.phase === 'in' && rc.a < -11 : rc.braking;
+      const smoke = launch || (braking && v > 8) || (rc.slipT > 0 && v > 10);
       let rate = v > 6 ? 8 + v * 0.34 : 0;
       if (launch) rate += 95;
       else if (smoke) rate += 70;
@@ -1549,8 +1498,8 @@ function updateFx(dt) {
         );
       }
       // exhaust flames at full chat
-      const boosting = rc.boostT > 0 && !mine;
-      const flatOut = mine ? run.phase === 'out' : rc.throttle > 0.8;
+      const boosting = rc.boostT > 0;
+      const flatOut = stop ? stop.phase === 'out' : rc.throttle > 0.8;
       // So many a second on any screen: 60 for a boost, as a 60-frames-a-second
       // screen has always shown (a dice roll a frame gave one flame a frame at
       // most, so on a slower screen the boost flame was no thicker than the plain one).
@@ -1609,13 +1558,14 @@ function updateAudio() {
       rpm = 0.18 + G.rev[i] * 0.78;
       throttle = G.rev[i];
       vol = isP ? 0.3 + G.rev[i] * 0.3 : (0.16 + G.rev[i] * 0.22) / (1 + (dist / 14) ** 2) + 0.05;
-    } else if (G.pit && isP) {
-      // off the throttle on the way in, ticking over (and blipping) on the
-      // marks, flat out on the way back
-      const ph = G.pit.phase;
-      rpm = ph === 'service' ? 0.18 + G.rev[i] * 0.6 : rpmFor(seen.v);
+    } else if (G.race.inLane(rc)) {
+      // in the pit lane: off the throttle on the way in, ticking over (and
+      // blipping) on the marks, flat out on the way back
+      const ph = rc.pit.phase;
+      rpm = ph === 'service' ? 0.18 + G.rev[i] * 0.6 : rpmFor(rc.v);
       throttle = ph === 'out' ? 1 : ph === 'service' ? G.rev[i] : 0.05;
-      vol = ph === 'service' ? 0.2 + G.rev[i] * 0.2 : 0.4 + 0.14 * throttle;
+      const loud = ph === 'service' ? 0.2 + G.rev[i] * 0.2 : 0.4 + 0.14 * throttle;
+      vol = isP ? loud : loud * 1.2 / (1 + (dist / 11) ** 2);
     } else {
       rpm = rpmFor(rc.v);
       throttle = rc.throttle;
@@ -1623,7 +1573,7 @@ function updateAudio() {
       else {
         vol = 0.55 / (1 + (dist / 11) ** 2);
         // exaggerated Doppler as cars close and pull away (and whoosh past the pit box)
-        const closing = ((G.pit ? seen.v : p.v) - rc.v) * Math.sign(G.drawS[i] - G.drawS[pIdx]);
+        const closing = (p.v - rc.v) * Math.sign(rc.s - p.s);
         pitch = 1 + clamp(closing / 110, -0.2, 0.2);
       }
     }
@@ -1664,7 +1614,7 @@ function updateHud(dt) {
       audio.blip();
     }
   }
-  minimap.draw(race, G.sel, G.pit ? G.drawS : null);
+  minimap.draw(race, G.sel, null);
   const v = shownV();
   ui.speedFill.style.width = `${clamp(v / PLAYER_VMAX, 0, 1) * 100}%`;
   // the number changes a few times a second, not sixty: only then is the page touched
@@ -1711,26 +1661,25 @@ function update(dt) {
   }
   if (G.state === 'grid') updateGrid();
   if (G.race && (G.state === 'race' || G.state === 'finish')) {
-    // the pit stop: the turn-in comes 110 m before the box, then the run sets
-    // the pace and drives for you until you are back in the race
-    if (pitDue()) startPit();
-    const pitNews = G.pit ? tickPit(dt) : null;
-    const keys = G.pit ? G.pit.keys : G.input;
-    // fixed small steps keep the race identical at any frame rate
+    // fixed small steps keep the race identical at any frame rate (in the pit
+    // lane the race drives for you: the keys do nothing there)
     let left = dt;
     while (left > 1e-6) {
       const h = Math.min(left, 1 / 90);
-      G.race.update(h, keys);
+      G.race.update(h, G.input);
       left -= h;
     }
     handleEvents();
-    if (G.pit) {
-      syncSeen(dt);
-      if (pitNews === 'done') endPit();
-    }
+    if (G.pit && !G.race.pitRun) endPit(); // back on the road
     if (G.state === 'race' && G.race.player.finished) finishRace();
   }
   if (level.pitBox) {
+    // the crews' work is loud near the camera, quieter further off; yours is always heard
+    for (const crew of level.pitBox.crews) {
+      if (!crew.show) continue;
+      const d = crew.root.position.distanceTo(camera.position);
+      crew.gain = crew.show.car === cars[G.sel] ? 1 : 0.6 / (1 + (d / 18) ** 2);
+    }
     level.pitBox.update(dt, G.time);
     // a twinkle when each new wheel goes on
     for (const at of level.pitBox.sparkles) {
@@ -1831,7 +1780,6 @@ window.__game = {
   get track() { return track; },
   get world() { return world; },
   get level() { return level; },
-  seen,
   // advance the game by hand (the browser pauses animation in hidden tabs)
   // look at car i from a given angle (degrees) and distance, for checking the models
   view(i, az = 30, el = 12, dist = 7, fov = 35) {

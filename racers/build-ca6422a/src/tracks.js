@@ -17,7 +17,7 @@ const arc = (cx, cz, r, a0, a1, steps, y = () => 0) => {
 };
 
 // Half a heart, from the bottom of the right-hand side round to the dip at the top.
-const HS = 0.9;
+const HS = 1.35;
 const HEART = [[95, -235], [300, 50], [335, 160], [300, 260], [215, 315], [115, 305], [70, 280]].map(([x, z]) => [x * HS, z * HS]);
 function heartPoints() {
   const [ax, az] = HEART[0], [bx, bz] = HEART[1];
@@ -36,31 +36,32 @@ function heartPoints() {
 // Each hairpin turns 165 degrees round a 28 m circle, so the two legs open
 // out into a V (they never run side by side).
 function zigzagPoints() {
-  const R = 28, TURN = (165 * Math.PI) / 180, TOP = 230;
+  const R = 28, TURN = (165 * Math.PI) / 180, TOP = 363;
   // hairpin 1: up the start straight, round to the right on screen
   const a1 = Math.PI - TURN;
   const out1 = [R + R * Math.cos(a1), TOP + R * Math.sin(a1)];
   const dir = [Math.sin(a1), -Math.cos(a1)]; // down the zag
   const leg = (k) => [out1[0] + dir[0] * k, out1[1] + dir[1] * k];
   // hairpin 2: at the bottom of the zag, round the other way
-  const in2 = leg(240);
+  const in2 = leg(378);
   const c2 = [in2[0] - dir[1] * R, in2[1] + dir[0] * R];
   const a2 = Math.atan2(in2[1] - c2[1], in2[0] - c2[0]);
   const x = c2[0] + R * Math.cos(a2 + TURN); // the road heads straight up from here
   const z2 = c2[1] + R * Math.sin(a2 + TURN);
   const at = ([px, pz], y) => [px, y, pz];
+  const BR = 114;
   return [
-    [0, 0, 0], [0, 0.5, 100], [0, 3, 175], [0, 5, TOP - 22], [0, 5.5, TOP],
+    [0, 0, 0], [0, 0, 120], [0, 1, 240], [0, 4, TOP - 40], [0, 5, TOP - 22], [0, 5.5, TOP],
     ...arc(R, TOP, R, Math.PI, a1, 7, () => 6),
-    at(out1, 5.5), at(leg(22), 5), at(leg(80), 4), at(leg(160), 3), at(leg(218), 2.5), at(in2, 2),
+    at(out1, 5.5), at(leg(22), 5), at(leg(120), 4), at(leg(240), 3), at(leg(356), 2.5), at(in2, 2),
     ...arc(c2[0], c2[1], R, a2, a2 + TURN, 7, () => 2),
-    [x, 2, z2], [x, 2.5, z2 + 22], [x, 5, 110], [x, 9, 200], [x, 10, 230],
-    ...arc(x + 70, 230, 70, Math.PI, 0, 6, (k) => 10 + 2 * Math.sin(k * Math.PI)),
-    [x + 140, 10, 230], [x + 140, 8, 150], [x + 140, 5, 50], [x + 140, 3, -50], [x + 140, 1.5, -120],
-    ...arc(x + 70, -120, 70, 0, -Math.PI / 2, 4, () => 1),
-    [x + 70, 0.5, -190], [(x + 140) / 2, 0, -190], [70, 0, -190],
-    ...arc(70, -120, 70, -Math.PI / 2, -Math.PI, 4),
-    [0, 0, -120], [0, 0, -60],
+    [x, 2, z2], [x, 2.5, z2 + 22], [x, 5, 130], [x, 8, 250], [x, 10, TOP],
+    ...arc(x + BR, TOP, BR, Math.PI, 0, 8, (k) => 10 + 2 * Math.sin(k * Math.PI)),
+    [x + BR * 2, 10, TOP], [x + BR * 2, 8, 240], [x + BR * 2, 6, 100], [x + BR * 2, 4, -50], [x + BR * 2, 1.5, -180],
+    ...arc(x + BR, -180, BR, 0, -Math.PI / 2, 5, () => 1),
+    [x + BR, 0.5, -180 - BR], [(x + BR * 2) / 2, 0, -180 - BR], [BR, 0, -180 - BR],
+    ...arc(BR, -180, BR, -Math.PI / 2, -Math.PI, 5),
+    [0, 0, -180], [0, 0, -90],
   ];
 }
 
@@ -114,8 +115,8 @@ export const TRACKS = [
     name: 'Vroom Valley',
     theme: 'desert',
     points: [
-      [0, 0, 0], [0, 0, 110], [0, 0.5, 220], [50, 3, 330], [170, 7, 395], [290, 5, 345], [345, 1, 220],
-      [290, -2, 100], [335, 0, -30], [310, 5, -170], [190, 9, -250], [70, 6, -215], [5, 2, -130], [0, 0.3, -60],
+      [0, 0, 0], [0, 0, 165], [0, 0.5, 330], [75, 3, 495], [255, 7, 592.5], [435, 5, 517.5], [517.5, 1, 330],
+      [435, -2, 150], [502.5, 0, -45], [465, 5, -255], [285, 9, -375], [105, 6, -322.5], [7.5, 2, -195], [0, 0.3, -90],
     ],
     course: COURSE,
   },
@@ -124,20 +125,20 @@ export const TRACKS = [
     name: 'Speedway Oval',
     theme: 'speedway',
     points: [
-      [0, 0, 0], [0, 0, 77], [0, 0, 153], [0, 0, 230],
-      ...arc(125, 230, 125, Math.PI, 0, 6, (k) => 2 * Math.sin(k * Math.PI)),
-      [250, 1, 230], [250, 3, 158], [250, 6, 86], [250, 7, 15], [250, 6, -57], [250, 3, -129], [250, 1, -200],
-      ...arc(125, -200, 125, 0, -Math.PI, 6, (k) => 2 * Math.sin(k * Math.PI)),
-      [0, 0, -200], [0, 0, -133], [0, 0, -67],
+      [0, 0, 0], [0, 0, 115.5], [0, 0, 229.5], [0, 0, 345],
+      ...arc(187.5, 345, 187.5, Math.PI, 0, 6, (k) => 2 * Math.sin(k * Math.PI)),
+      [375, 1, 345], [375, 3, 237], [375, 6, 129], [375, 7, 22.5], [375, 6, -85.5], [375, 3, -193.5], [375, 1, -300],
+      ...arc(187.5, -300, 187.5, 0, -Math.PI, 6, (k) => 2 * Math.sin(k * Math.PI)),
+      [0, 0, -300], [0, 0, -199.5], [0, 0, -100.5],
     ],
     course: makeCourse({
       pads: padsFrom([
-        [170, 1], [260, 5], [400, 0], [520, 6], [640, 2], [750, 2], [750, 3], [750, 4],
-        [880, 5], [1050, 0], [1250, 6], [1350, 1], [1540, 5],
+        [255, 1], [390, 5], [600, 0], [780, 6], [960, 2], [1145, 2], [1145, 3], [1145, 4],
+        [1320, 5], [1575, 0], [1875, 6], [2025, 1], [2345, 5],
       ]),
-      ramp: rampAt(790),
-      walls: [{ s: 930 }],
-      mud: [mudAt(300, 'left'), mudAt(1150, 'middle'), mudAt(1450, 'right')],
+      ramp: rampAt(1185),
+      walls: [{ s: 1395 }],
+      mud: [mudAt(450, 'left'), mudAt(1725, 'middle'), mudAt(2185, 'right')],
       pit: { s: PIT_S },
     }),
   },
@@ -148,12 +149,12 @@ export const TRACKS = [
     points: heartPoints(),
     course: makeCourse({
       pads: padsFrom([
-        [170, 1], [300, 5], [420, 0], [560, 6], [700, 2], [820, 5],
-        [1000, 0], [1100, 4], [1290, 2], [1290, 3], [1290, 4], [1560, 1], [1720, 5],
+        [255, 1], [450, 5], [630, 0], [840, 6], [1050, 2], [1230, 5],
+        [1500, 0], [1650, 4], [1955, 2], [1955, 3], [1955, 4], [2340, 1], [2580, 5],
       ]),
-      ramp: rampAt(1330),
-      walls: [{ s: 1470 }],
-      mud: [mudAt(480, 'left'), mudAt(900, 'middle'), mudAt(1150, 'right')],
+      ramp: rampAt(1995),
+      walls: [{ s: 2205 }],
+      mud: [mudAt(720, 'left'), mudAt(1350, 'middle'), mudAt(1725, 'right')],
       pit: { s: PIT_S },
     }),
   },
@@ -162,18 +163,18 @@ export const TRACKS = [
     name: 'Wiggle Canyon',
     theme: 'desert',
     points: [
-      [0, 0, 0], [0, 0, 120], [0, 1, 230], [30, 3, 320], [110, 5, 365], [200, 6, 345],
-      [245, 8, 270], [310, 4, 160], [250, 10, 30], [190, 4, -90], [250, 9, -210], [300, 3, -300],
-      [230, 1, -380], [120, 0, -380], [40, 0, -310], [0, 0, -200], [0, 0, -100],
+      [0, 0, 0], [0, 0, 180], [0, 1, 345], [45, 3, 480], [165, 5, 547.5], [300, 6, 517.5],
+      [367.5, 8, 405], [465, 4, 240], [375, 10, 45], [285, 4, -135], [375, 9, -315], [450, 3, -450],
+      [345, 1, -570], [180, 0, -570], [60, 0, -465], [0, 0, -300], [0, 0, -150],
     ],
     course: makeCourse({
       pads: padsFrom([
-        [170, 1], [260, 5], [400, 0], [520, 6], [700, 5], [780, 2], [780, 3], [780, 4],
-        [950, 0], [1200, 1], [1350, 5], [1600, 0], [1750, 6],
+        [255, 1], [390, 5], [600, 0], [780, 6], [1050, 5], [1190, 2], [1190, 3], [1190, 4],
+        [1425, 0], [1800, 1], [2025, 5], [2400, 0], [2625, 6],
       ]),
-      ramp: rampAt(820),
-      walls: [{ s: 1090 }],
-      mud: [mudAt(300, 'right'), mudAt(640, 'left'), mudAt(1500, 'middle')],
+      ramp: rampAt(1230),
+      walls: [{ s: 1635 }],
+      mud: [mudAt(450, 'right'), mudAt(960, 'left'), mudAt(2250, 'middle')],
       pit: { s: PIT_S },
     }),
   },
@@ -182,16 +183,16 @@ export const TRACKS = [
     name: 'Zig-Zag Mountain',
     theme: 'snow',
     points: zigzagPoints(),
-    // hairpins at about 230-310 and 551-631; the pads after them boost you out
+    // hairpins at about 361-440 and 817-897; the pads after them boost you out
     course: makeCourse({
       pads: padsFrom([
-        [170, 1], [320, 5], [400, 0], [645, 2], [700, 5], [780, 1],
-        [900, 0], [1000, 6], [1110, 2], [1110, 3], [1110, 4], [1480, 5], [1760, 6],
+        [255, 1], [460, 5], [600, 0], [920, 2], [1040, 5], [1170, 1],
+        [1350, 0], [1500, 6], [1685, 2], [1685, 3], [1685, 4], [2220, 5], [2640, 6],
       ]),
-      ramp: rampAt(1150),
-      walls: [{ s: 1340 }],
-      mud: [mudAt(450, 'left'), mudAt(820, 'middle'), mudAt(1600, 'right')],
-      branches: [branchAt(745, -1), branchAt(1690, 1)],
+      ramp: rampAt(1725),
+      walls: [{ s: 2010 }],
+      mud: [mudAt(675, 'left'), mudAt(1230, 'middle'), mudAt(2400, 'right')],
+      branches: [branchAt(1110, -1), branchAt(2535, 1)],
       pit: { s: PIT_S },
     }),
   },

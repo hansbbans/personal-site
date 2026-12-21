@@ -1,9 +1,10 @@
 // Pure race rules: no rendering, so it can be tested from Node.
-import { clamp, smoothstep, mulberry32, shuffle, TAU } from './util.js';
+import { clamp, lerp, smoothstep, mulberry32, shuffle, TAU } from './util.js';
 import {
   LANE_COUNT, laneOffset, rampHeight, inMud, inBranch,
-  LAT_MAX, PAD_LEN, PAD_HALF_W, BRANCH_TRIGGER, BRANCH_FALL_TIME, BRANCH_RESET_BEHIND,
+  LAT_MAX, PAD_LEN, PAD_HALF_W, BRANCH_TRIGGER, BRANCH_FALL_TIME, BRANCH_RESET_BEHIND, CAR_L, CAR_W,
 } from './course.js';
+import { PitLane } from './pitlane.js';
 
 export const PLAYER_VMAX = 62; // m/s
 export const LAUNCH_ACCEL = 16; // m/s^2 from a standstill; everyone gets the same
@@ -17,14 +18,21 @@ export const COAST_DECEL = 2.5; // gentle: letting go for a moment costs little
 export const BOOST_V = 76; // m/s while a boost pad is pushing you
 export const BOOST_TIME = 1.7; // seconds
 export const BRANCH_SLOW = 0.8; // speed-bump slowdown when driving over a fallen branch
+export const MUD_SLIP_TIME = 1.6; // seconds of slip/fishtail after entering mud
+export const MUD_SLOW_SHARE = 0.35; // active speed loss while inMud or slipT > MUD_SLIP_TIME * MUD_SLOW_SHARE
+export const MUD_DECEL = 16; // m/s^2 player mud drag
+export const MUD_RIVAL_SCALE = 0.5; // rivals slow at half the player's drag
+export const MUD_MIN_V = 15; // m/s floor so coasting/stopped cars never stall in mud
+export const MUD_SLIP_PULL = 0.35; // reduced traction multiplier while regaining grip
+export const MUD_SLIP_YAW = 0.38; // rad (~21.8 deg) peak fishtail nose swing
+export const MUD_SLIP_AMP = 0.30; // m peak lateral slip displacement (returns to 0; fits inside lane gap)
 const BOOST_ACCEL = 38;
 const OVERSPEED_DECEL = 7; // how quickly the extra speed from a boost wears off
 export const STEER_SPEED = 7; // m/s sideways at full lock
 const STEER_RESPONSE = 9;
 export const MAX_YAW = 0.2; // rad (~11 degrees): the nose never swings round further
 export const GRAVITY = 24; // a little heavier than real, so jumps feel snappy
-export const CAR_L = 4.3; // nose-to-tail spacing when two cars touch
-export const CAR_W = 1.95; // side-to-side spacing when two cars touch
+export { CAR_L, CAR_W }; // nose-to-tail and side-to-side spacing when two cars touch (course.js)
 const CAR_MID = 0.7; // height of the middle of a car above its wheels
 const DODGE_LOOK = 20; // a rival this close behind a slower player moves over...
 const DODGE_LEAD = 1.6; // ...plus this many seconds of closing speed
@@ -46,7 +54,7 @@ export const DEFAULT_TUNING = {
 
 // How hard a car picks up speed on the way to its top speed: strong off the
 // line, easing as it climbs, then a steady last push right up to the top.
-function pickup(v, vTop) {
+export function pickup(v, vTop) {
   return v < vTop ? LAUNCH_ACCEL * Math.max(1 - v / vTop, TOP_PULL) : 0;
 }
 
@@ -55,16 +63,15 @@ export class Race {
   // mud: [{s, len, lat, halfW}], branches: [{s, side, lat, halfW}],
   // pit: {s} | null, latMax }. Defaults to a bare road so the core race rules
   // can be tested on their own.
-  // pitLap: the lap on which the player stops in the pit box (0 = no stop).
+  // pitLap: the lap on which every car stops in the pits (0 = no stops).
   constructor({ trackLength, laps = 2, pitLap = 0, playerIndex = 2, count = LANE_COUNT, seed = 1, tuning = {}, course = {} }) {
     this.tune = { ...DEFAULT_TUNING, ...tuning };
     this.course = { pads: [], ramp: null, ring: null, walls: [], mud: [], branches: [], pit: null, latMax: LAT_MAX, ...course };
-    // { type: 'boost' | 'jump' | 'land' | 'bump' | 'wall' | 'mud' | 'pit' | 'ring' | 'branchFall' | 'branchLand' | 'branchBump', car, ... }
+    // { type: 'boost' | 'jump' | 'land' | 'bump' | 'wall' | 'mud' | 'pit' | 'pitStop' | 'pitGo' | 'ring' |
+    //   'branchFall' | 'branchLand' | 'branchBump', car, ... }
     this.events = [];
     this.branches = this.course.branches.map((b, index) => ({ ...b, index, state: 'tree', fallT: 0, lap: 0, targetS: 0 }));
-    this.pitLap = this.course.pit ? pitLap : 0;
-    this.pitting = false; // the race waits while the player's wheels are changed
-    this.pitDone = false;
+    this.pitLap = this.course.pit && pitLap >= 1 && pitLap <= laps ? pitLap : 0;
     this.slowHeld = false; // is SLOW down? (a stopped car is not "braking", but the key is still held)
     this.L = trackLength;
     this.laps = laps;
@@ -102,12 +109,39 @@ export class Race {
         boostT: 0,
         banked: 0, // boosts saved up from the golden ring (player only)
         inMud: false,
+        slipT: 0,
+        slipDir: 1,
+        slipYaw: 0,
+        slipOff: 0,
+        mudPit: null,
         finished: false,
         finishTime: 0,
         place: 0,
+        pit: null, // its pit stop (pitlane.js), once it has been called in
+        lost: 0, // metres lost to its pit stop, so the rubber band can leave them out
       });
     }
     this.player = this.cars[playerIndex];
+    this.lane = this.pitLap
+      ? new PitLane({ pitS: this.course.pit.s, L: trackLength, pitLap: this.pitLap, n: count, pickup })
+      : null;
+  }
+
+  // Is car c in the pit lane (called in and not yet back on the road)?
+  inLane(c) {
+    return !!c.pit && !c.pit.done;
+  }
+
+  // The player's pit stop while it is on (from the call until it is back on
+  // the road; the keys do nothing meanwhile), else null.
+  get pitRun() {
+    return this.inLane(this.player) ? this.player.pit : null;
+  }
+
+  // Is the player stopping (called in and not yet away from its box)?
+  get pitting() {
+    const st = this.pitRun;
+    return !!st && st.phase !== 'out';
   }
 
   start() {
@@ -115,12 +149,19 @@ export class Race {
   }
 
   update(dt, input) {
-    if (!this.started || this.pitting || dt <= 0) return;
+    if (!this.started || dt <= 0) return;
     this.time += dt;
     const p = this.player;
     const home = []; // cars that take the flag in this step
+    // the pit lane drives every car in it, all at once
+    if (this.lane) this.lane.step(dt, this.time, this.events);
+    const pIn = this.inLane(p);
+    const pOff = pIn && p.lat < -this.course.latMax - 0.5;
     for (const c of this.cars) {
+      if (this.inLane(c)) continue;
       const prevV = c.v;
+      const slipping = c.slipT > 0;
+      const mudDrag = c.inMud || c.slipT > MUD_SLIP_TIME * MUD_SLOW_SHARE;
       if (c.isPlayer && !c.finished) {
         this.slowHeld = !!input.down;
         if (input.down) {
@@ -131,11 +172,16 @@ export class Race {
           c.boostT -= dt;
           c.v = Math.min(Math.max(c.v, BOOST_V), c.v + BOOST_ACCEL * dt);
           c.throttle = 1;
+        } else if (mudDrag) {
+          if (c.v > MUD_MIN_V) c.v = Math.max(MUD_MIN_V, c.v - MUD_DECEL * dt);
+          else if (input.up) c.v = Math.min(MUD_MIN_V, c.v + pickup(c.v, PLAYER_VMAX) * MUD_SLIP_PULL * dt);
+          else c.v = Math.min(MUD_MIN_V, c.v + 4 * MUD_SLIP_PULL * dt);
+          c.throttle = input.up ? 1 : 0.2;
         } else if (c.v > PLAYER_VMAX) {
           c.v = Math.max(PLAYER_VMAX, c.v - OVERSPEED_DECEL * dt);
           c.throttle = input.up ? 1 : 0.2;
         } else if (input.up) {
-          c.v = Math.min(PLAYER_VMAX, c.v + pickup(c.v, PLAYER_VMAX) * dt);
+          c.v = Math.min(PLAYER_VMAX, c.v + pickup(c.v, PLAYER_VMAX) * (slipping ? MUD_SLIP_PULL : 1) * dt);
           c.throttle = 1;
         } else if (c.v > COAST_V) {
           c.v = Math.max(COAST_V, c.v - COAST_DECEL * dt);
@@ -155,7 +201,8 @@ export class Race {
         } else {
           let band = 1;
           if (!p.finished && this.time > 3) {
-            const gap = c.s - p.s;
+            // measured as if nobody had stopped in the pits
+            const gap = c.s + c.lost - (p.s + p.lost);
             // Rivals far ahead ease off; rivals far behind push harder.
             const k = this.tune;
             if (gap > 0) band -= k.aheadSlow * smoothstep(k.aheadNear, k.aheadFar, gap);
@@ -166,7 +213,7 @@ export class Race {
         // Stuck behind a slower player with nowhere to go yet: ease off
         // instead of ramming, so nobody stops dead. That goes on after the
         // flag, when the camera is on the player's car and the rest come home.
-        if (!c.isPlayer && this.time >= c.delay) {
+        if (!c.isPlayer && this.time >= c.delay && !pOff) {
           const gap = this._roadGap(p.s - c.s);
           if (gap > 0 && Math.abs(p.lat - c.lat) < CAR_W + 0.1) {
             target = Math.min(target, p.v + Math.max(0, gap - CAR_L - 1) * 1.5);
@@ -174,10 +221,17 @@ export class Race {
         }
         // Rivals pick up speed on the player's curve, scaled to their own top
         // speed, so nobody gets a jump at the start.
-        const a = clamp((target - c.v) / 2.0, -14, pickup(c.v, c.vTop));
+        const pull = !c.finished && slipping ? lerp(1, MUD_SLIP_PULL, MUD_RIVAL_SCALE) : 1;
+        let a = clamp((target - c.v) / 2.0, -14, pickup(c.v, c.vTop) * pull);
+        // One combined deceleration limit so mud drag never stacks on AI braking.
+        if (!c.finished && mudDrag) {
+          a = c.v > MUD_MIN_V
+            ? Math.max(-14, Math.min(a, -MUD_DECEL * MUD_RIVAL_SCALE))
+            : Math.min(a, pickup(c.v, c.vTop) * pull);
+        }
         c.v = a > 0 ? Math.min(c.v + a * dt, c.vTop) : Math.max(0, c.v + a * dt);
         c.throttle = clamp(0.45 + a / 14, 0, 1);
-        c.braking = a < -5;
+        c.braking = a < -5 && !mudDrag;
         if (c.isPlayer) this._steer(c, dt, {}); // after the flag: drift straight
         else this._dodge(c, dt);
       }
@@ -189,13 +243,15 @@ export class Race {
         this._pads(c, prevS);
         this._ring(c, prevS);
       }
-      this._fun(c, prevS);
+      this._fun(c, prevS, dt);
       this._branches(c, prevS);
       if (!c.finished && c.s >= this.total) {
         this._finish(c);
         home.push({ c, at: (this.total - prevS) / (c.s - prevS) });
       }
+      if (this.lane) this.lane.check(c, prevS);
     }
+    if (this.lane) this.lane.call(this.time, this.events);
     // A photo finish: cars that crossed in the same step are placed in the
     // order they reached the line, not in the order they are numbered.
     if (home.length > 1) {
@@ -205,10 +261,10 @@ export class Race {
     this._updateBranches(dt);
     this._collide();
     // If every rival is home and the player is dawdling, don't make a small
-    // child wait: call the race a few seconds later.
+    // child wait: call the race a few seconds later (once out of the pit lane).
     if (!p.finished && this.finishedCount >= this.cars.length - 1) {
       if (this.rivalsDoneAt < 0) this.rivalsDoneAt = this.time;
-      if (this.time - this.rivalsDoneAt > 5) this._finish(p);
+      if (this.time - this.rivalsDoneAt > 5 && !this.inLane(p)) this._finish(p);
     }
   }
 
@@ -227,26 +283,44 @@ export class Race {
     return d - this._lapsApart(d);
   }
 
+  _slipWave(c) {
+    if (c.slipT <= 0) return 0;
+    const q = 1 - clamp(c.slipT / MUD_SLIP_TIME, 0, 1);
+    return Math.sin(q * Math.PI * 3) * Math.sin(q * Math.PI);
+  }
+
   // Left / right slide the player across the road. Sideways speed eases in and
   // out, fades as the car slows, and the road edge is a soft limit you can't pass.
   _steer(c, dt, input) {
     const steer = (input.left ? 1 : 0) - (input.right ? 1 : 0);
     const grip = clamp(c.v / 12, 0, 1);
-    c.latV += (steer * STEER_SPEED * grip - c.latV) * Math.min(1, STEER_RESPONSE * dt);
+    const u = c.slipT > 0 ? clamp(c.slipT / MUD_SLIP_TIME, 0, 1) : 0;
+    const resp = lerp(STEER_RESPONSE, 2.5, u);
+    const auth = lerp(1, 0.5, u);
+    c.latV += (steer * STEER_SPEED * auth * grip - c.latV) * Math.min(1, resp * dt);
     this._moveLat(c, dt);
   }
 
   _moveLat(c, dt) {
     const max = this.course.latMax;
+    const grip = clamp(c.v / 12, 0, 1);
+    const u = c.slipT > 0 ? clamp(c.slipT / MUD_SLIP_TIME, 0, 1) : 0;
+    // Recover base steering lane so the bounded slip wiggle returns to zero drift.
+    let base = clamp(c.lat - c.slipOff, -max, max);
     // Ease into the edge instead of hitting a wall.
-    const room = max - Math.abs(c.lat);
-    const outward = Math.sign(c.latV) === Math.sign(c.lat);
+    const room = max - Math.abs(base);
+    const outward = Math.sign(c.latV) === Math.sign(base);
     if (outward) {
       const allowed = STEER_SPEED * clamp(room / 0.9, 0, 1);
       c.latV = Math.sign(c.latV) * Math.min(Math.abs(c.latV), allowed);
     }
-    c.lat = clamp(c.lat + c.latV * dt, -max, max);
-    c.yaw = clamp(Math.atan2(c.latV, Math.max(c.v, 8)), -MAX_YAW, MAX_YAW);
+    base = clamp(base + c.latV * dt, -max, max);
+    const wave = this._slipWave(c);
+    const wantOff = u > 0 ? c.slipDir * wave * MUD_SLIP_AMP * grip : 0;
+    c.lat = clamp(base + wantOff, -max, max);
+    c.slipOff = c.lat - base;
+    c.slipYaw = u > 0 ? c.slipDir * wave * MUD_SLIP_YAW * grip : 0;
+    c.yaw = clamp(Math.atan2(c.latV, Math.max(c.v, 8)), -MAX_YAW, MAX_YAW) + c.slipYaw;
   }
 
   // Rivals keep their lane, but move over rather than ram a slower player
@@ -258,10 +332,12 @@ export class Race {
     const gap = this._roadGap(p.s - c.s);
     const blocking = (lat) => Math.abs(p.lat - lat) < CAR_W + 0.3;
     // another rival already in (or moving through) that bit of road
-    const taken = (lat) => this.cars.some((o) => o !== c && o !== p &&
+    const taken = (lat) => this.cars.some((o) => o !== c && o !== p && !this.inLane(o) &&
       Math.abs(this._roadGap(o.s - c.s)) < CAR_L + 6 && Math.abs(o.lat - lat) < CAR_W + 0.05);
     const look = DODGE_LOOK + Math.max(0, c.v - p.v) * DODGE_LEAD;
-    if (gap > -CAR_L && gap < look && p.v < c.v + 2 && blocking(c.lat)) {
+    if (this.inLane(p) && p.lat < -max - 0.5) {
+      // the player is off the road, in the pit lane: nothing to get round
+    } else if (gap > -CAR_L && gap < look && p.v < c.v + 2 && blocking(c.lat)) {
       // pass on the nearer free side; if both are taken, stay put and ease off
       const sides = [p.lat + CAR_W + 0.4, p.lat - CAR_W - 0.4]
         .filter((l) => Math.abs(l) <= max && !taken(l))
@@ -275,7 +351,10 @@ export class Race {
     const prev = c.lat;
     c.lat += clamp(target - c.lat, -step, step);
     c.latV = (c.lat - prev) / dt;
-    c.yaw = clamp(Math.atan2(c.latV, Math.max(c.v, 8)), -MAX_YAW, MAX_YAW) * 0.6;
+    const u = c.slipT > 0 ? clamp(c.slipT / MUD_SLIP_TIME, 0, 1) : 0;
+    const grip = clamp(c.v / 12, 0, 1);
+    c.slipYaw = u > 0 ? c.slipDir * this._slipWave(c) * MUD_SLIP_YAW * grip : 0;
+    c.yaw = clamp(Math.atan2(c.latV, Math.max(c.v, 8)), -MAX_YAW, MAX_YAW) * 0.6 + c.slipYaw;
   }
 
   // Up the ramp, off the lip, fly, land.
@@ -341,6 +420,11 @@ export class Race {
       const crossed = a <= b ? mid > a && mid <= b : mid > a || mid <= b;
       if (crossed && Math.abs(c.lat - pad.lat) < PAD_HALF_W + 0.7) {
         c.boostT = Math.max(c.boostT, BOOST_TIME); // never cuts a double boost short
+        if (!c.inMud) {
+          c.slipT = 0;
+          c.slipYaw = 0;
+          c.slipOff = 0;
+        }
         this.events.push({ type: 'boost', car: c });
         return; // side-by-side pads count once
       }
@@ -368,16 +452,20 @@ export class Race {
   // on, so a quick double tap never throws one away.
   useBoost() {
     const p = this.player;
-    if (!this.started || this.pitting || p.finished || this.slowHeld || p.banked <= 0) return false;
+    if (!this.started || this.inLane(p) || p.finished || this.slowHeld || p.inMud || p.banked <= 0) return false;
     p.banked--;
     p.boostT = Math.max(0, p.boostT) + BOOST_TIME;
+    p.slipT = 0;
+    p.slipYaw = 0;
+    p.slipOff = 0;
     this.events.push({ type: 'boost', car: p, banked: true });
     return true;
   }
 
-  // The foam wall and the mud pits: things to see and hear, never a change in
-  // speed or line. Then the pit stop, which pauses the race (see endPit).
-  _fun(c, prevS) {
+  // The foam wall is just for fun; mud pits make cars slip and lose speed.
+  _fun(c, prevS, dt) {
+    if (c.slipT > 0) c.slipT = Math.max(0, c.slipT - dt);
+    else c.slipYaw = 0;
     const a = this.lapS(prevS), b = this.lapS(c.s);
     for (const w of this.course.walls) {
       // the bricks burst as the nose gets there, not once the car is half way through them
@@ -385,16 +473,17 @@ export class Race {
       const crossed = a <= b ? at > a && at <= b : at > a || at <= b;
       if (crossed && c.s > 0) this.events.push({ type: 'wall', car: c, lat: c.lat, v: c.v });
     }
-    const was = c.inMud;
-    c.inMud = !c.air && this.course.mud.some((m) => inMud(m, b, c.lat));
-    if (c.inMud && !was) this.events.push({ type: 'mud', car: c });
-    if (c.isPlayer && this.pitLap && !this.pitDone && !c.finished) {
-      const at = (this.pitLap - 1) * this.L + this.course.pit.s;
-      if (prevS < at && c.s >= at) {
-        this.pitting = true;
-        this.pitDone = true;
-        this.events.push({ type: 'pit', car: c });
-      }
+    const pit = !c.air ? this.course.mud.find((m) => inMud(m, b, c.lat)) : null;
+    c.inMud = !!pit;
+    if (c.mudPit && (c.air || b < c.mudPit.s || b > c.mudPit.s + c.mudPit.len)) c.mudPit = null;
+    if (pit && c.mudPit !== pit) {
+      c.mudPit = pit;
+      c.slipT = MUD_SLIP_TIME;
+      c.slipDir = Math.abs(c.latV) > 0.5 ? Math.sign(c.latV) : ((c.index + Math.round(pit.s)) % 2 ? 1 : -1);
+      c.boostT = 0;
+      this.events.push({ type: 'mud', car: c });
+    } else if (c.inMud) {
+      c.boostT = 0;
     }
   }
 
@@ -447,18 +536,13 @@ export class Race {
     }
   }
 
-  // The new wheels are on: carry on exactly where everyone was.
-  endPit() {
-    this.pitting = false;
-  }
-
   // The player can't drive through rivals: rear-end one and you're stuck
   // behind it until you steer round; touch one side-on and you slide off.
   _collide() {
     const p = this.player;
-    if (p.finished) return;
+    if (p.finished || this.inLane(p)) return;
     for (const r of this.cars) {
-      if (r === p || r.finished) continue;
+      if (r === p || r.finished || this.inLane(r)) continue;
       const laps = this._lapsApart(r.s - p.s); // 0 unless one has lapped the other
       const dS = r.s - p.s - laps, dL = r.lat - p.lat;
       if (Math.abs(dS) >= CAR_L || Math.abs(dL) >= CAR_W) continue;

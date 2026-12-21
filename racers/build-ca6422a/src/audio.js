@@ -297,18 +297,20 @@ export class AudioSys {
     this.tone(130, 0.25, 0.3, 'triangle');
     this.tone(98, 0.3, 0.22, 'triangle', 0.08);
   }
-  // into the mud: a low squelch
+  // into the mud: a low squelch and a wet tyre-skid swoosh
   splat() {
     this.noiseBurst({ dur: 0.4, vol: 0.38, f0: 140, f1: 420, f2: 90, q: 1.4, attack: 0.01 });
+    this.noiseBurst({ dur: 0.7, vol: 0.22, f0: 650, f1: 1150, f2: 420, q: 2.2, attack: 0.04 });
     this.tone(70, 0.2, 0.2, 'sine');
   }
   // the wheel gun: brrrt-brrrt, then a ding when the wheel is on
-  wrench(when = 0) {
-    for (let i = 0; i < 2; i++) this.tone(38 + i * 6, 0.16, 0.22, 'sawtooth', when + i * 0.2);
+  // k: how loud, for a crew further off
+  wrench(when = 0, k = 1) {
+    for (let i = 0; i < 2; i++) this.tone(38 + i * 6, 0.16, 0.22 * k, 'sawtooth', when + i * 0.2);
   }
-  ding(when = 0) {
-    this.tone(1568, 0.25, 0.16, 'sine', when);
-    this.tone(2093, 0.3, 0.1, 'sine', when + 0.05);
+  ding(when = 0, k = 1) {
+    this.tone(1568, 0.25, 0.16 * k, 'sine', when);
+    this.tone(2093, 0.3, 0.1 * k, 'sine', when + 0.05);
   }
   // tree branch snapping off in the snow: crisp woody crack
   branchSnap() {
