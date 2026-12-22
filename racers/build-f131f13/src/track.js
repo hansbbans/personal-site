@@ -413,6 +413,21 @@ function roadTexture() {
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, W, H);
+  // Fine scuffs near the curbs and worn tyre paths through each lane.
+  for (let lane = 0; lane < LANE_COUNT; lane++) {
+    for (const side of [-1, 1]) {
+      const x = W / 2 + (laneOffset(lane) + side * 0.86) * W / (2 * ROAD_HALF);
+      for (let i = 0; i < 34; i++) {
+        g.fillStyle = 'rgba(12,11,20,0.055)';
+        g.fillRect(x + rnd() * 9 - 4.5, rnd() * H, 1 + rnd(), 6 + rnd() * 85);
+      }
+    }
+  }
+  for (let i = 0; i < 440; i++) {
+    const x = rnd() ** 2 * 35;
+    g.fillStyle = rnd() < 0.7 ? '#302d36' : '#726b68';
+    g.fillRect(rnd() < 0.5 ? x : W - x, rnd() * H, 1.5, 2.2);
+  }
   // edge lines
   g.fillStyle = '#f4f1e6';
   const edge = (0.28 / (ROAD_HALF * 2)) * W;
@@ -437,6 +452,13 @@ function curbTexture() {
   g.fillRect(0, 0, 32, 128);
   g.fillStyle = '#e2362b';
   g.fillRect(0, 0, 32, 64);
+  for (let y = 0; y < 128; y += 16) {
+    g.fillStyle = 'rgba(32,22,33,0.32)'; g.fillRect(0, y, 32, 1.6);
+    g.fillStyle = 'rgba(255,254,227,0.47)'; g.fillRect(0, y + 2, 32, 1.2);
+  }
+  const rnd = mulberry32(98);
+  g.fillStyle = 'rgba(42,38,44,.24)';
+  for (let i = 0; i < 95; i++) g.fillRect(rnd() * 32, rnd() * 128, 0.7, rnd() * 6);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapT = THREE.RepeatWrapping;

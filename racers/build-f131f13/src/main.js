@@ -1,17 +1,17 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { Track, laneOffset, buildCourse } from './track.js';
 import { TRACKS, THEMES, trackById } from './tracks.js';
+import { bakeLighting, lightScenery, prepareShadows } from './lighting.js';
+import { sceneBuffer } from './render-target.js';
 import { Minimap } from './minimap.js';
 import { buildSky, buildWorld } from './world.js';
 import { FoamWall, PitBox, GoldRing, FallingBranch, PIT_LAT, PAVING } from './props.js';
 import { LANE_FROM, LANE_TO, BOX_GAP, PitLane } from './pitlane.js';
 import { ROAD_HALF, LAT_MAX } from './course.js';
-import { Car, CAR_SPECS, RAINBOW } from './car.js';
+import { Car, CAR_SPECS, CAR_SHADOW, RAINBOW } from './car.js';
 import { Race, PLAYER_VMAX, BOOST_V, START_S, MUD_SLIP_TIME } from './race.js';
 import { AudioSys, musicLevel } from './audio.js';
 import { Announcer } from './announcer.js';
@@ -41,54 +41,99 @@ const isTouch = matchMedia('(pointer: coarse)').matches;
 let dpr = Math.min(window.devicePixelRatio || 1, isTouch ? 1.5 : 2);
 
 const scene = new THREE.Scene();
+scene.matrixAutoUpdate = false; // the world origin never moves
 const camera = new THREE.PerspectiveCamera(60, 1, 0.4, 14000);
 
-// The scene is drawn into one antialiased target of its own. Every pass after
-// it is a full-screen copy, which gains nothing from antialiasing or a depth
-// buffer, so the composer's own two buffers are plain ones.
-const sceneTarget = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
+// Keep the antialiased scene at native resolution. Only glow passes through
+// the small ping-pong buffers. The final pass reads the original scene directly.
+const sceneTarget = sceneBuffer(renderer.getContext?.());
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false }));
 const scenePass = new RenderPass(scene, camera);
 scenePass.render = (r, write) => RenderPass.prototype.render.call(scenePass, r, write, sceneTarget);
 composer.addPass(scenePass);
-// The sun in the sky is thousands of times brighter than anything else; cap it
-// so the glow stays a glow instead of whiting out the screen.
-const sunCap = new ShaderPass({
-  uniforms: { tDiffuse: { value: null } },
-  vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: /* glsl */ `uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ gl_FragColor = vec4(min(texture2D(tDiffuse, vUv).rgb, vec3(2.4)), 1.0); }`,
+
+const vertexShader = /* glsl */ `
+  varying vec2 vUv;
+  void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }
+`;
+const sampleScene = /* glsl */ `
+  uniform sampler2D uScene;
+  varying vec2 vUv;
+  // The physical sun is thousands of times brighter than the paint.
+  vec3 sceneAt(vec2 p) { return min(texture2D(uScene, p).rgb, vec3(2.4)); }
+`;
+const bloom = new ShaderPass({
+  uniforms: { uScene: { value: null }, uOffset: { value: new THREE.Vector2() } },
+  vertexShader,
+  fragmentShader: sampleScene + /* glsl */ `
+    uniform vec2 uOffset;
+    vec3 bright(vec2 p) {
+      vec3 c = sceneAt(p);
+      return c * smoothstep(1.35, 1.55, dot(c, vec3(0.2126, 0.7152, 0.0722)));
+    }
+    void main() {
+      vec2 a = uOffset, b = vec2(a.x, -a.y);
+      gl_FragColor = vec4(0.25 * (bright(vUv+a) + bright(vUv-a) + bright(vUv+b) + bright(vUv-b)), 1.);
+    }
+  `,
 });
-sunCap.render = (r, write) => ShaderPass.prototype.render.call(sunCap, r, write, sceneTarget); // reads the scene, not the composer's buffer
-composer.addPass(sunCap);
-const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.17, 0.65, 1.45);
+bloom.uniforms.uScene.value = sceneTarget.texture;
 composer.addPass(bloom);
-// vignette plus a touch of radial blur at the screen edges when going fast
-const grade = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uSpeed: { value: 0 }, uVignette: { value: 1 } },
-  vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+// Separable blur with paired taps via bilinear filtering.
+const blur = ['x', 'y'].map(() => new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uStep: { value: new THREE.Vector2() } },
+  vertexShader,
   fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse; uniform float uSpeed; uniform float uVignette; varying vec2 vUv;
+    uniform sampler2D tDiffuse;
+    uniform vec2 uStep;
+    varying vec2 vUv;
+    void main() {
+      vec2 a = 1.38 * uStep, b = 3.23 * uStep;
+      gl_FragColor = 0.228 * texture2D(tDiffuse, vUv)
+        + 0.316 * (texture2D(tDiffuse, vUv+a) + texture2D(tDiffuse, vUv-a))
+        + 0.070 * (texture2D(tDiffuse, vUv+b) + texture2D(tDiffuse, vUv-b));
+    }
+  `,
+}));
+for (const pass of blur) composer.addPass(pass);
+
+const grade = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uScene: { value: null }, uSpeed: { value: 0 }, uVignette: { value: 1 } },
+  vertexShader,
+  fragmentShader: sampleScene + /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uSpeed, uVignette;
     void main() {
       vec2 p = vUv - 0.5;
       float r = length(p);
-      vec2 dir = p * uSpeed * 0.038 * smoothstep(0.14, 0.6, r);
-      vec3 acc = vec3(0.0);
-      for (int i = 0; i < 6; i++) acc += texture2D(tDiffuse, vUv - dir * (float(i) / 5.0)).rgb;
-      vec3 c = acc / 6.0;
+      vec3 c = sceneAt(vUv);
+      if (uSpeed > 0.01 && r > 0.2) {
+        vec2 dir = p * uSpeed * 0.038 * smoothstep(0.2, 0.6, r);
+        for (int i = 1; i < 6; i++) c += sceneAt(vUv - dir * (float(i) / 5.0));
+        c /= 6.0;
+      }
+      c += texture2D(tDiffuse, vUv).rgb * 0.27;
       c *= mix(1.0, 0.5, smoothstep(0.3, 0.95, r * 1.25) * uVignette);
       gl_FragColor = vec4(c, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
     }`,
 });
+grade.uniforms.uScene.value = sceneTarget.texture;
 composer.addPass(grade);
-composer.addPass(new OutputPass());
 
 function resize() {
   const w = Math.max(2, window.innerWidth), h = Math.max(2, window.innerHeight);
   renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, false);
-  composer.setPixelRatio(dpr);
-  composer.setSize(w, h);
-  sceneTarget.setSize(w * dpr, h * dpr);
+  const width = Math.floor(w * dpr), height = Math.floor(h * dpr);
+  const bw = Math.ceil(width / 4), bh = Math.ceil(height / 4);
+  composer.setPixelRatio(1);
+  composer.setSize(bw, bh);
+  sceneTarget.setSize(width, height);
+  bloom.uniforms.uOffset.value.set(1 / width, 1 / height);
+  blur[0].uniforms.uStep.value.set(1 / bw, 0);
+  blur[1].uniforms.uStep.value.set(0, 1 / bh);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -97,6 +142,10 @@ resize();
 
 // ------------------------------------------------------------------ world
 const sky = buildSky(scene, renderer);
+canvas.addEventListener('webglcontextrestored', () => {
+  sky.refreshReflections();
+  if (level) bakeLighting(renderer, scene, level.lighting);
+});
 const aniso = renderer.capabilities.getMaxAnisotropy();
 // Everything that belongs to the chosen track. Swapped out whole on the pick screen.
 let level = null, track = null, world = null, course = null, minimap = null;
@@ -117,6 +166,7 @@ function loadLevel(id) {
   const def = trackById(id);
   if (level) {
     if (level.pitBox) level.pitBox.dispose();
+    level.lighting.dispose();
     scene.remove(level.group);
     disposeTree(level.group);
   }
@@ -145,6 +195,10 @@ function loadLevel(id) {
     keepOut.push({ x: p.x, z: p.z, r: 10 });
   }
   const w = buildWorld(group, t, theme, { keepOut, lane });
+  sky.setTheme(theme);
+  sky.update(t.pts[0]);
+  const lighting = bakeLighting(renderer, scene);
+  lightScenery(group, lighting.texture);
   const c = buildCourse(t, def.course, aniso);
   group.add(c.group);
   const walls = def.course.walls.map((wl) => new FoamWall(t, wl));
@@ -155,9 +209,9 @@ function loadLevel(id) {
   if (ring) group.add(ring.group);
   const snow = theme.snow ? new Snowfall() : null;
   if (snow) group.add(snow.mesh);
+  prepareShadows(group);
   scene.add(group);
-  sky.setTheme(theme);
-  level = { def, group, walls, branches, pitBox, ring, snow };
+  level = { def, lighting, group, walls, branches, pitBox, ring, snow };
   track = t; world = w; course = c;
   if (minimap) minimap.setTrack(t, def.course);
   else minimap = new Minimap($('minimap'), t, def.course, CAR_SPECS);
@@ -166,7 +220,11 @@ function loadLevel(id) {
 }
 
 const cars = CAR_SPECS.map((s, i) => new Car(s, i));
-cars.forEach((c) => scene.add(c.root));
+sky.sun.shadow.camera.layers.enable(CAR_SHADOW);
+for (const car of cars) {
+  car.bakeShadow();
+  scene.add(car.root);
+}
 const dust = new Particles(900);
 const sparks = new Particles(260, true);
 const confetti = new Confetti();
@@ -325,6 +383,10 @@ function setCockpit(car) {
   if (G.cockpitCar) G.cockpitCar.setCockpit(false);
   if (car) car.setCockpit(true);
   G.cockpitCar = car;
+  // At speed the bottom of the wide-angle view meets Rosie's hood just
+  // 23 cm ahead. Keep more distant depth precision for the outside cameras.
+  camera.near = car ? 0.12 : 0.4;
+  camera.updateProjectionMatrix();
 }
 
 function updateCamera(dt) {
@@ -1534,7 +1596,9 @@ function updateFx(dt) {
 }
 
 function updateAudio() {
-  if (!audio.ready) return;
+  // A stalled audio clock queues all engine changes at the same instant.
+  // Resume with the current mix. One-shot sounds have their own startup rule.
+  if (audio.ctx?.state !== 'running') return;
   const race = G.race;
   const pIdx = G.sel;
   const p = race ? race.player : null;
