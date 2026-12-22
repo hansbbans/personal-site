@@ -2,11 +2,11 @@ BufferGeometryUtils-BlDSFvEI.js
 GLTFLoader-jPJJfbw4.js
 RoundedBoxGeometry-CGMnUlwe.js
 bigboy-C1gy32On.glb
-environment-BAuw84b2.js
-environment-JwCFqZ90.js
+environment-AJugp6VY.js
+environment-CuWD11-g.js
 extract-DwrubOXJ.js
-main-C4-F4Lhk.js
-main-DmiXqB8g.css
+main-C-PLI39u.js
+main-CzaV-kXa.css
 meshopt_decoder.module-DXTYc6wn.js
 mohawk-MOBZWBGl.glb
 nw611-CU6V-ehz.glb
