@@ -584,13 +584,22 @@ function kitShapes() {
   });
 }
 
+// Three updates transforms even on invisible groups. While a team is in the
+// garage its entire rig is still, so skip that traversal. It stays attached
+// for resource disposal when the player switches tracks.
+class CrewGroup extends THREE.Group {
+  updateMatrixWorld(force) {
+    if (this.visible) super.updateMatrixWorld(force);
+  }
+}
+
 // One box's crew of six and their kit (wheel guns, jack, lollipop), in the
 // box's own frame. They wait inside their garage until their car is called in.
 export class PitCrew {
   constructor(track, s, kit = kitMaterials()) {
     this.track = track;
     this.s = s; // the box, along the lap
-    this.group = new THREE.Group();
+    this.group = new CrewGroup();
     const f = track.sample(s, Track.frame());
     const basis = new THREE.Matrix4().makeBasis(f.side, f.up, f.tan).setPosition(f.pos);
     this.basis = basis;
@@ -685,6 +694,7 @@ export class PitCrew {
   // to: t, tIn, tLaunch, phase, done.
   start(car, run, audio) {
     this.stop();
+    this.group.visible = true;
     this.mats.suit.color.set(car.spec.color);
     const middle = (Math.max(...car.wheels.map((w) => w.home.z)) + Math.min(...car.wheels.map((w) => w.home.z))) / 2;
     const wheels = car.wheels.map((w, i) => {
@@ -1009,6 +1019,7 @@ export class PitCrew {
 
   // Put everything back as it was: wheels on, kit away, crew inside the garage.
   stop() {
+    this.group.visible = false;
     const sh = this.show;
     this.lift = 0;
     this.sparkles.length = 0;

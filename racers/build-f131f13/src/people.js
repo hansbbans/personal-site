@@ -116,7 +116,34 @@ function shapes() {
   const S = SHAPES, ball = (g, k) => g.clone().scale(k, k, k);
   S.chest = mergeGeometries([S.torso, S.shoulders.clone().translate(0, SPINE - 0.07, 0)]);
   // a team panel on the chest and across the back
-  S.panels = mergeGeometries([S.panel.clone().translate(0, SPINE - 0.2, 0.134), S.panel.clone().translate(0, SPINE - 0.17, -0.136)]);
+  const piping = [];
+  for (const side of [-1, 1]) {
+    piping.push(new THREE.BoxGeometry(0.023, 0.29, 0.025).translate(side * 0.114, 0.279, 0.105));
+    piping.push(new THREE.BoxGeometry(0.058, 0.044, 0.185).translate(side * 0.177, SPINE - 0.028, 0));
+  }
+  S.panels = mergeGeometries([
+    ...piping, S.panel.clone().translate(0, SPINE - 0.2, 0.134),
+    S.panel.clone().translate(0, SPINE - 0.17, -0.136),
+    new THREE.CylinderGeometry(0.085, 0.104, 0.046, 12).translate(0, SPINE - 0.012, 0),
+    new THREE.BoxGeometry(0.011, 0.2, 0.015).translate(0, 0.171, 0.128),
+  ]);
+  // Mould the cuffs, thumbs and boot toes into the existing pieces so all
+  // seven teams can still share the same draw calls and wrist targets.
+  S.glove = mergeGeometries([
+    S.glove, cap(0.021, 0.047, 6).rotateX(-0.52).translate(0, 0.008, 0.049),
+    new THREE.CylinderGeometry(0.058, 0.051, 0.067, 10).translate(0, 0.065, 0),
+  ]);
+  S.boot = mergeGeometries([
+    S.boot, new THREE.SphereGeometry(0.056, 8, 5).scale(1, 0.74, 1.2).translate(0, 0.043, 0.146),
+    new THREE.CylinderGeometry(0.068, 0.062, 0.102, 10).translate(0, 0.113, 0),
+  ]);
+  const vents = [S.chin];
+  for (const side of [-1, 1]) {
+    vents.push(new THREE.CylinderGeometry(0.032, 0.032, 0.016, 10).rotateZ(Math.PI / 2).translate(side * 0.138, 0.1, -0.12));
+    for (let i = 0; i < 3; i++) vents.push(new THREE.BoxGeometry(0.008, 0.021, 0.02)
+      .rotateZ(side * 0.28).translate(side * (0.017 + 0.014 * i), 0.037, 0.016));
+  }
+  S.chin = mergeGeometries(vents);
   S.upperArm = mergeGeometries([ball(S.joint, 1.25), S.upper]);
   S.foreArm = mergeGeometries([ball(S.joint, 0.98), S.fore]);
   S.lowerLeg = mergeGeometries([S.knee, S.shin]);
@@ -306,7 +333,7 @@ export function crewMaterials(color = '#e2362b') {
     trim: new THREE.MeshStandardMaterial({ color: 0xf2f4f8, roughness: 0.5 }),
     helmet: new THREE.MeshStandardMaterial({ color: 0xf4f6fa, roughness: 0.22, metalness: 0.1 }),
     dark: new THREE.MeshStandardMaterial({ color: 0x1c1e25, roughness: 0.6 }),
-    visor: new THREE.MeshStandardMaterial({ color: 0x0c1220, roughness: 0.08, metalness: 0.75 }),
+    visor: new THREE.MeshStandardMaterial({ color: 0x173457, roughness: 0.13, metalness: 0.63 }),
     sole: new THREE.MeshStandardMaterial({ color: 0xd9dde4, roughness: 0.7 }),
   };
 }

@@ -19,11 +19,11 @@ const SKINS = ['#f6d4b3', '#ecc096', '#d9a273', '#a86d44', '#7a4a2b', '#f9dfc5',
 const HAIRS = ['#261b14', '#4e3322', '#7a4f2c', '#c88e3d', '#d9b45b', '#a84426', '#8d8884', '#1b1b1f'];
 const CAPS = ['#e2362b', '#2f8cff', '#ffd21f', '#27c9a0', '#ff7a1a', '#8b44e0', '#2b2f3a', '#ff3d7f', '#f4f6fb'];
 const BEANIES = ['#e2362b', '#2f8cff', '#ffd21f', '#27c9a0', '#ff7a1a', '#b45cff', '#ff4f8b', '#39c24f'];
-const CHUNK = 600; // people per stretch of stand (about 57 m of a nine-row stand)
+const CHUNK = 216; // people per stretch of stand (about 22 m of a nine-row stand)
 // How far away (metres, to the nearest edge of a stretch) the people are drawn
 // in full; from there to `far` with every limb but few triangles; beyond that
-// as a few boxes. At these distances a person is under 50 and under 15 pixels
-// tall on an iPad, and all three clap, wave and hop the same.
+// as moving silhouettes. At these distances a person is under 50 and under 15 pixels
+// tall on an iPad, with the same beat and hop at all three distances.
 export const LOD = { near: 45, far: 150 };
 
 // A grown-up is 1.72 m; the rig below is in metres.
@@ -162,7 +162,22 @@ function buildParts(winter) {
   body.push(piece(new THREE.CapsuleGeometry(0.072, 0.3, 2, 6).rotateZ(Math.PI / 2).scale(1, 1, 0.95).translate(0, 1.395, 0), { part: SHIRT }));
   // neck and head; the face is on the front of the head (+Z, u = 0.5)
   body.push(piece(cyl(0.043, 0.05, 0.12, 6, true).translate(0, 1.485, 0), { part: SKIN, color: '#f2ebe6' }));
-  body.push(piece(ball(HEAD_R, 10, 8).rotateY(-Math.PI / 2).scale(0.94, 1.14, 1).translate(0, HEAD_Y, 0), { part: SKIN, head: 1, face: true }));
+  const face = piece(ball(HEAD_R, 10, 8).rotateY(-Math.PI / 2).scale(0.94, 1.14, 1).translate(0, HEAD_Y, 0), { part: SKIN, head: 1, face: true });
+  // Ears and a projected nose turn with the face. Taper the jaw below the
+  // cheeks, keeping the hairline at the same height for all the hats.
+  body.push(face);
+  const pos = face.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const jaw = Math.max(0, (HEAD_Y - pos.getY(i)) / HEAD_R);
+    pos.setX(i, pos.getX(i) * (1 - 0.24 * jaw));
+  }
+  face.computeVertexNormals();
+  body.push(piece(new THREE.OctahedronGeometry(0.019).scale(0.8, 1.4, 1).translate(0, HEAD_Y - 0.018, 0.103), { part: SKIN, head: 1 }));
+  for (const side of [-1, 1]) {
+    body.push(piece(new THREE.OctahedronGeometry(0.021).scale(0.8, 1.45, 1).translate(side * 0.096, HEAD_Y - 0.012, 0), { part: SKIN, head: 1 }));
+    body.push(piece(cyl(0.052, 0.05, 0.035, 5, true).translate(side * SHOULDER_X, SHOULDER_Y - 0.242, 0), { arm: side, seg: 1, color: '#f8f5eb' }));
+  }
+  body.push(piece(cyl(0.079, 0.105, 0.04, 8, true).translate(0, 1.455, 0), { part: SHIRT, color: '#b1b6c3' }));
   if (winter) {
     // a scarf in the hat's colour
     body.push(piece(new THREE.TorusGeometry(0.075, 0.034, 4, 8).rotateX(Math.PI / 2).translate(0, 1.475, 0), { part: HAIR, color: '#eef1f6' }));
@@ -171,7 +186,10 @@ function buildParts(winter) {
 
   // --- hair and hats (each its own mesh); they turn with the head
   const hr = HEAD_R * 1.09, hy = HEAD_Y + 0.012;
-  const top = (cover, sy = 1.14) => piece(ball(hr, 9, 4, 0, TAU, 0, Math.PI * cover).scale(0.96, sy, 1.02).translate(0, hy, -0.008), { part: HAIR, head: 1 });
+  // Tilt the hairline back around the centre of the skull. Longer styles
+  // drop behind the ears while the forehead stays clear of the eyes.
+  const top = (cover, sy = 1.14) => piece(ball(hr, 9, 4, 0, TAU, 0, Math.PI * cover)
+    .rotateX(-Math.PI * (cover - 0.39)).scale(0.96, sy, 1.02).translate(0, hy, 0), { part: HAIR, head: 1 });
   const bit = (geo, color = '#ffffff') => piece(geo, { part: HAIR, head: 1, color });
   const shortHair = mergeGeometries([
     top(0.56),
@@ -187,11 +205,11 @@ function buildParts(winter) {
   ]);
   const cap = mergeGeometries([
     top(0.5, 1.2),
-    bit(new THREE.CylinderGeometry(0.085, 0.088, 0.014, 8).scale(1, 1, 0.95).rotateX(0.1).translate(0, HEAD_Y + 0.04, 0.11), '#e4e6ec'), // the peak
+    bit(new THREE.CylinderGeometry(0.085, 0.088, 0.014, 8).scale(1, 1, 0.95).rotateX(0.04).translate(0, HEAD_Y + 0.059, 0.11), '#e4e6ec'), // the peak
   ]);
   const beanie = mergeGeometries([
     top(0.55, 1.28),
-    bit(new THREE.TorusGeometry(hr * 0.94, 0.024, 4, 9).rotateX(Math.PI / 2).translate(0, HEAD_Y + 0.045, -0.006), '#e9edf3'),
+    bit(new THREE.TorusGeometry(hr * 0.94, 0.024, 4, 9).rotateX(Math.PI / 2).translate(0, HEAD_Y + 0.061, -0.006), '#e9edf3'),
     bit(new THREE.IcosahedronGeometry(0.036, 0).translate(0, HEAD_Y + 0.155, -0.006)),
   ]);
   const earFlaps = mergeGeometries([
@@ -209,12 +227,11 @@ function buildParts(winter) {
 
 // The same person for stands a long way off, hair or hat included, so each is
 // one mesh. mid: every limb, the face and the shoes, on a quarter of the
-// triangles. far: boxes for legs, chest, arms and head, that still bend at the
-// elbow.
+// triangles. far: a single camera-facing quad.
 function buildFarParts(winter) {
   const tube = (rt, rb, h, seg, open = true, rows = 1) => new THREE.CylinderGeometry(rt, rb, h, seg, rows, open);
   const hr = HEAD_R * 1.09, hy = HEAD_Y + 0.012;
-  const hat = (w, hgt) => piece(new THREE.SphereGeometry(hr, w, hgt, 0, TAU, 0, Math.PI * 0.56).scale(0.96, winter ? 1.26 : 1.15, 1.02).translate(0, hy, -0.008), { part: HAIR, head: 1 });
+  const hat = (w, hgt) => piece(new THREE.SphereGeometry(hr, w, hgt, 0, TAU, 0, Math.PI * 0.56).rotateX(-0.53).scale(0.96, winter ? 1.26 : 1.15, 1.02).translate(0, hy, -0.008), { part: HAIR, head: 1 });
   const hips = (seg) => piece(tube(0.155, 0.165, 0.22, seg).scale(1.08, 1, 0.72).translate(0, 0.93, 0), { part: winter ? SHIRT : PANTS_, color: winter ? '#f1f1f1' : '#ffffff' });
   // the chest stands in for the shoulders and the neck too
   const chest = (seg) => piece(tube(0.172, 0.15, 0.46, seg, false).scale(1.12, 1, 0.68).translate(0, 1.24, 0), { part: SHIRT });
@@ -232,17 +249,55 @@ function buildFarParts(winter) {
   mid.push(piece(new THREE.SphereGeometry(HEAD_R, 6, 4).rotateY(-Math.PI / 2).scale(0.94, 1.14, 1).translate(0, HEAD_Y, 0), { part: SKIN, head: 1, face: true }));
   if (winter) mid.push(scarf(6));
 
-  const far = [];
-  for (const sx of [-1, 1]) {
-    far.push(piece(tube(0.086, 0.058, 0.87, 4).translate(sx * 0.092, 0.435, 0), { part: PANTS_ }));
-    far.push(piece(tube(0.052, 0.045, UPPER, 3).translate(sx * SHOULDER_X, SHOULDER_Y - UPPER / 2, 0), { part: SHIRT, arm: sx, seg: 1 }));
-    // forearm and hand in one, closed at the hand
-    far.push(piece(tube(0.042, 0.04, 0.33, 3, false).translate(sx * SHOULDER_X, SHOULDER_Y - UPPER - 0.165, 0), { part: SLEEVE, arm: sx, seg: 2 }));
-  }
-  far.push(hips(4), chest(4), hat(4, 1));
-  far.push(piece(new THREE.SphereGeometry(HEAD_R, 4, 2).rotateY(-Math.PI / 2).scale(0.94, 1.14, 1).translate(0, HEAD_Y, 0), { part: SKIN, head: 1, face: true }));
-  if (winter) far.push(scarf(4));
-  return { midGeo: mergeGeometries(mid), farGeo: mergeGeometries(far) };
+  return { midGeo: mergeGeometries(mid), farGeo: new THREE.PlaneGeometry(1, 2.2).translate(0, 1.1, 0) };
+}
+
+// Below about 15 pixels tall, draw a moving silhouette on a single quad.
+// It faces the camera even when looking down a row of seats. Keep the same
+// feet, colours, build, gesture, beat and jump as the jointed figure.
+function distantFans(uniforms) {
+  const mat = new THREE.MeshBasicMaterial();
+  const varyings = `
+    varying vec2 vLocal, vHands;
+    varying vec3 vShirt, vPants, vSkin, vHair;
+    varying float vHead;
+  `;
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = varyings + `
+      attribute vec3 aShirt, aPants, aSkin, aHair;
+      attribute vec4 aAnim;
+      attribute vec2 aBuild;
+      uniform float uClock, uExcite, uSlow;
+    ` + sh.vertexShader.replace('#include <project_vertex>', `
+      float ph = aAnim.x, kind = aAnim.z;
+      float act = smoothstep(aAnim.y, aAnim.y + 0.22, uExcite);
+      float beat = uClock * (0.82 + 0.36 * fract(ph * 3.7)) + ph;
+      float hop = abs(sin(beat)) * act * uExcite * (kind > 0.5 && kind < 1.5 ? 0.17 : 0.03);
+      vec2 hands = kind < 0.5 ? vec2(1.32) : kind < 1.5 ? vec2(1.98)
+                 : kind < 2.5 ? vec2(0.88, 1.92) : vec2(1.7 + 0.27 * sin(beat * 2.0), 0.96);
+      vHands = mix(vec2(0.84), hands, act);
+      vShirt = aShirt; vPants = aPants; vHair = aHair; vSkin = aSkin;
+      vHead = aBuild.x;
+      vLocal = position.xy;
+      vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(0., position.y + hop, 0., 1.);
+      mvPosition.x += (position.x + sin(uSlow * 0.9 + ph) * 0.018 * position.y) * length(instanceMatrix[0].xyz);
+      gl_Position = projectionMatrix * mvPosition;
+    `);
+    sh.fragmentShader = varyings + sh.fragmentShader.replace('#include <color_fragment>', `
+      float x = abs(vLocal.x), y = vLocal.y;
+      float hand = vLocal.x < 0.0 ? vHands.x : vHands.y;
+      vec2 head = vec2(x, y - 1.47) / vHead - vec2(0., 0.13);
+      if (length(head) < 0.127) diffuseColor.rgb = head.y > 0.046 ? vHair : vSkin;
+      else if (x < 0.19 && y < 1.46) diffuseColor.rgb = y < 0.99 ? vPants : vShirt;
+      else if (abs(x - 0.215 - abs(y - 1.4) * 0.22) < 0.06 && (y - hand) * (y - 1.4) <= 0.)
+        diffuseColor.rgb = abs(y - hand) < 0.22 ? vSkin : vShirt;
+      else discard;
+      diffuseColor.rgb *= 0.72 + 0.18 * y;
+    `);
+  };
+  mat.customProgramCacheKey = () => 'distant-fans';
+  return mat;
 }
 
 const VERT = /* glsl */ `
@@ -310,6 +365,9 @@ void crowdPose(inout vec3 p, inout vec3 n) {
   }
   // everyone: a bob on the beat (a real hop for the ones with their arms up), and a sway
   float hop = abs(sin(beat)) * act * uExcite * (kind > 0.5 && kind < 1.5 ? 0.17 : 0.03);
+  // Shift weight at the waist, leaving shoes planted between jumps.
+  float lean = smoothstep(0.82, 1.55, p.y);
+  p.z += lean * (0.036 + 0.035 * sin(ph + uSlow * 1.3) + 0.044 * act * up);
   p.y += hop;
   p.x += sin(uSlow * 0.9 + ph) * 0.018 * p.y;
 }
@@ -352,6 +410,7 @@ export function buildCrowd(scene, spots, rnd, { winter = false } = {}) {
   mat.customProgramCacheKey = () => 'crowd-people';
 
   const { bodyGeo, tops } = buildParts(winter);
+  const farMat = distantFans(uniforms);
   const { midGeo, farGeo } = buildFarParts(winter);
   const shirtPalette = winter ? WINTER_COATS : SHIRTS;
   const stride = 4;
@@ -361,10 +420,17 @@ export function buildCrowd(scene, spots, rnd, { winter = false } = {}) {
   const pick = (list) => list[Math.floor(rnd() * list.length)];
 
   const PER_PERSON = [['aShirt', 3], ['aPants', 3], ['aSkin', 3], ['aHair', 3], ['aAnim', 4], ['aBuild', 2]];
+  // Only the per-seat attributes differ between stretches. Share the static
+  // vertex buffers too, as the entire stand is disposed of together.
+  const stretch = (base) => {
+    const g = new THREE.BufferGeometry().setIndex(base.index);
+    for (const [name, attr] of Object.entries(base.attributes)) g.setAttribute(name, attr);
+    return g;
+  };
   // One mesh of the people in `who` (indices into the chunk's arrays).
   const makeMesh = (baseGeo, who, P) => {
     const n = who.length;
-    const g = baseGeo.clone();
+    const g = stretch(baseGeo);
     const sub = (src, size) => {
       const out = new Float32Array(n * size);
       for (let j = 0; j < n; j++) for (let e = 0; e < size; e++) out[j * size + e] = src[who[j] * size + e];
@@ -380,10 +446,10 @@ export function buildCrowd(scene, spots, rnd, { winter = false } = {}) {
   };
   // The same people as `like` (a mesh of everyone in the chunk) in another
   // shape: it uses that mesh's per-person data, so nothing is stored twice.
-  const sameAs = (like, baseGeo) => {
-    const g = baseGeo.clone();
+  const sameAs = (like, baseGeo, material = mat) => {
+    const g = stretch(baseGeo);
     for (const [name] of PER_PERSON) g.setAttribute(name, like.geometry.getAttribute(name));
-    const mesh = new THREE.InstancedMesh(g, mat, 0);
+    const mesh = new THREE.InstancedMesh(g, material, 0);
     mesh.count = like.count;
     mesh.instanceMatrix = like.instanceMatrix;
     mesh.boundingSphere = like.boundingSphere;
@@ -393,8 +459,15 @@ export function buildCrowd(scene, spots, rnd, { winter = false } = {}) {
   };
   const chunks = []; // { sphere, full: [meshes], mid, far, level }
 
-  for (let i0 = 0; i0 < count; i0 += CHUNK) {
-    const n = Math.min(CHUNK, count - i0);
+  for (let i0 = 0; i0 < count;) {
+    // Seat order jumps across the track between grandstands. A group that
+    // spans that gap can appear close even with every seat behind the camera.
+    let n = 1;
+    while (n < CHUNK && i0 + n < count) {
+      const j = (i0 + n) * stride;
+      if (Math.hypot(spots[j] - spots[j - stride], spots[j + 2] - spots[j + 2 - stride]) > 32) break;
+      n++;
+    }
     const P = {
       aShirt: new Float32Array(n * 3), aPants: new Float32Array(n * 3), aSkin: new Float32Array(n * 3), aHair: new Float32Array(n * 3),
       aAnim: new Float32Array(n * 4), aBuild: new Float32Array(n * 2), matrices: new Array(n),
@@ -437,10 +510,11 @@ export function buildCrowd(scene, spots, rnd, { winter = false } = {}) {
       P.aAnim.set([rnd() * TAU, 0.02 + rnd() * 0.76, kind, face], k * 4);
       P.aBuild.set([child ? 1.34 : 1.08 + rnd() * 0.1, winter || rnd() < 0.3 ? 1 : 0], k * 2);
     }
+    i0 += n;
     const body = makeMesh(bodyGeo, everyone, P);
     const full = [body];
     tops.forEach((top, t) => { if (wearing[t].length) full.push(makeMesh(top.geo, wearing[t], P)); });
-    chunks.push({ sphere: body.boundingSphere, full, mid: sameAs(body, midGeo), far: sameAs(body, farGeo), level: 0 });
+    chunks.push({ sphere: body.boundingSphere, full, mid: sameAs(body, midGeo), far: sameAs(body, farGeo, farMat), level: 0 });
   }
 
   bodyGeo.dispose();

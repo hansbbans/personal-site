@@ -2,6 +2,7 @@
 // outside, a white catch wall with a fence, flags along the top and light
 // towers behind. Used by tracks whose theme has `speedway: true`.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF } from './course.js';
 import { makeCanvas } from './util.js';
 
@@ -106,9 +107,24 @@ export function buildSpeedway(scene, track, { outside, gaps = [], wallGaps = nul
   };
   const standMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true, side: THREE.DoubleSide });
   for (const [s0, s1] of runs) {
-    const m = new THREE.Mesh(sweep(track, outside, STAND_D, prof, s0, s1, standColor, { caps: true }), standMat);
-    m.castShadow = m.receiveShadow = true;
-    scene.add(m);
+    // Share the original sweep. Each camera (including the sun) can skip
+    // whole stretches of seats. The two caps follow the last complete ring.
+    const all = sweep(track, outside, STAND_D, prof, s0, s1, standColor, { caps: true });
+    const position = all.attributes.position, point = new THREE.Vector3();
+    const ring = 6 * (nP - 1);
+    const sides = Math.floor(position.count / ring) * ring;
+    for (let start = 0; start < position.count;) {
+      const end = start < sides ? Math.min(start + 96 * ring, sides) : position.count;
+      const part = new THREE.BufferGeometry(), bounds = new THREE.Box3();
+      for (const [name, attr] of Object.entries(all.attributes)) part.setAttribute(name, attr);
+      part.setDrawRange(start, end - start);
+      for (let i = start; i < end; i++) bounds.expandByPoint(point.fromBufferAttribute(position, i));
+      part.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
+      const m = new THREE.Mesh(part, standMat);
+      m.castShadow = m.receiveShadow = true;
+      scene.add(m);
+      start = end;
+    }
   }
 
   // ------------------------------------------------------------ catch wall and fence
@@ -188,7 +204,15 @@ export function buildSpeedway(scene, track, { outside, gaps = [], wallGaps = nul
     const lamp = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff4d6, emissiveIntensity: 1.6 });
     const H = 34;
     const towers = 8;
-    const bulbGeo = new THREE.BoxGeometry(1.3, 1.1, 0.2);
+    const lights = [];
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 4; col++) {
+        lights.push(new THREE.BoxGeometry(1.3, 1.1, 0.2).translate((col - 1.5) * 1.6, H + 0.35 + row * 1.35, 0.32));
+      }
+    }
+    const panel = mergeGeometries(lights);
+    const mast = new THREE.CylinderGeometry(0.35, 0.6, H, 10).translate(0, H / 2, 0);
+    const mount = new THREE.BoxGeometry(7, 3.4, 0.5).translate(0, H + 1, 0);
     for (let k = 0; k < towers; k++) {
       let s = ((k + 0.5) / towers) * L;
       for (const [a, b] of gaps) if (s > a - 20 && s < b + 20) s = b + 20; // behind the stands, not in the pit gap
@@ -198,17 +222,9 @@ export function buildSpeedway(scene, track, { outside, gaps = [], wallGaps = nul
       const g = new THREE.Group();
       g.position.set(F.pos.x + F.side.x * o * d, F.pos.y - 2, F.pos.z + F.side.z * o * d);
       g.lookAt(F.pos.x, g.position.y, F.pos.z);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.6, H, 10).translate(0, H / 2, 0), steel);
+      const pole = new THREE.Mesh(mast, steel);
       pole.castShadow = true;
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(7, 3.4, 0.5).translate(0, H + 1, 0), steel);
-      g.add(pole, frame);
-      for (let r = 0; r < 2; r++) {
-        for (let cI = 0; cI < 4; cI++) {
-          const bulb = new THREE.Mesh(bulbGeo, lamp);
-          bulb.position.set((cI - 1.5) * 1.6, H + 0.35 + r * 1.35, 0.32);
-          g.add(bulb);
-        }
-      }
+      g.add(pole, new THREE.Mesh(mount, steel), new THREE.Mesh(panel, lamp));
       scene.add(g);
     }
   }
