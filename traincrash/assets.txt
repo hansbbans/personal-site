@@ -5,8 +5,8 @@ bigboy-C1gy32On.glb
 environment-93MyEJm6.js
 environment-DlPgmIj6.js
 extract-DwrubOXJ.js
-main-CRrLFlG8.js
-main-DIITVQQC.css
+main-BXwSrwmr.js
+main-C8LItFNh.css
 meshopt_decoder.module-DXTYc6wn.js
 mohawk-MOBZWBGl.glb
 nw611-CU6V-ehz.glb
