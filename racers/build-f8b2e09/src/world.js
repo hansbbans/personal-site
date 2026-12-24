@@ -6,6 +6,7 @@ import { mulberry32, makeNoise2D, fbm, smoothstep, lerp, makeCanvas, TAU } from 
 import { buildCrowd } from './crowd.js';
 import { buildSpeedway, SPEEDWAY_BAND } from './speedway.js';
 import { PIT_S } from './course.js';
+import { LANE_FROM } from './pitlane.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const FONT = '"Arial Rounded MT Bold", "Avenir Next", "Helvetica Neue", Arial, sans-serif';
@@ -26,11 +27,44 @@ export function buildSky(scene, renderer) {
   u.mieCoefficient.value = 0.004;
   u.mieDirectionalG.value = 0.84;
   u.sunPosition.value.copy(sunDir);
-  scene.add(dome);
+  // The sun and exposure are fixed. Evaluate the atmosphere, tone map and
+  // display transfer once into the cube, including after context restoration.
+  // Keep it separate from the linear environment used for reflections.
+  dome.material.toneMapped = false;
+  dome.material.uniforms.toneMappingExposure = { value: renderer.toneMappingExposure };
+  dome.material.fragmentShader = '#include <tonemapping_pars_fragment>\n' + dome.material.fragmentShader
+    .replace('#include <tonemapping_fragment>', 'gl_FragColor.rgb = NeutralToneMapping(gl_FragColor.rgb);')
+    .replace('#include <colorspace_fragment>', 'gl_FragColor = sRGBTransferOETF(gl_FragColor);');
+  const atmosphere = new THREE.Scene();
+  atmosphere.add(dome);
+  const skyMap = new THREE.WebGLCubeRenderTarget(512, { depthBuffer: false });
+  const skyCamera = new THREE.CubeCamera(1, 10000, skyMap);
+  // Draw at the far plane after the opaque objects. Depth testing skips
+  // every sky fragment covered by terrain, grandstands or cars.
+  const background = new THREE.Mesh(dome.geometry, new THREE.ShaderMaterial({
+    uniforms: { uSky: { value: skyMap.texture } }, depthWrite: false, side: THREE.BackSide,
+    vertexShader: `
+      varying vec3 dir;
+      void main() {
+        dir = position;
+        vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
+        gl_Position = p.xyww;
+      }`,
+    fragmentShader: `
+      uniform samplerCube uSky;
+      varying vec3 dir;
+      void main() {
+        gl_FragColor = textureCube(uSky, dir);
+      }`,
+  }));
+  background.renderOrder = 100;
+  background.frustumCulled = false;
+  scene.add(background);
   // Reflections come from a simple painted sky rather than the physical one:
   // the real sun is thousands of times brighter than the sky and would turn
   // every glossy car into a white blob.
   sky.refreshReflections = () => {
+    if (renderer.isWebGLRenderer) skyCamera.update(renderer, atmosphere);
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envScene = new THREE.Scene();
     const geo = new THREE.SphereGeometry(50, 48, 24);
@@ -63,30 +97,66 @@ export function buildSky(scene, renderer) {
 
   const sun = new THREE.DirectionalLight(0xffdcae, 3.4);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1024, 1024);
   const sc = sun.shadow.camera;
-  sc.left = -60; sc.right = 60; sc.top = 60; sc.bottom = -60; sc.near = 20; sc.far = 420;
+  sc.left = -42; sc.right = 42; sc.top = 42; sc.bottom = -42; sc.near = 20; sc.far = 420;
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.06;
-  sun.shadow.radius = 3;
+  sun.shadow.radius = 1.5;
   scene.add(sun, sun.target);
   const hemi = new THREE.HemisphereLight(0xcfe2ff, 0xc28a5c, 0.75);
   scene.add(hemi);
   sky.sun = sun;
+  sky.releaseBuffers = () => {
+    skyMap.dispose();
+    dome.material.dispose();
+    scene.environment.renderTarget?.dispose();
+    sun.shadow.dispose();
+  };
   sky.setTheme = (theme) => {
     scene.fog.color.set(theme.fog);
     hemi.groundColor.set(theme.hemiGround);
   };
-  // the shadow box follows whatever the camera is looking at
-  sky.update = (focus) => {
-    sun.target.position.copy(focus);
-    sun.position.copy(focus).addScaledVector(sunDir, 190);
+  // Snap the moving shadow box in the light's plane, so the sampling
+  // grid stays still on the road while the camera follows the cars.
+  const side = new THREE.Vector3().crossVectors(Y, sunDir).normalize();
+  const up = new THREE.Vector3().crossVectors(sunDir, side);
+  const texel = (sc.right - sc.left) / sun.shadow.mapSize.x;
+  const snap = d => Math.round(d / texel) * texel - d;
+  sky.update = focus => {
+    sun.target.position.copy(focus)
+      .addScaledVector(side, snap(side.dot(focus))).addScaledVector(up, snap(up.dot(focus)));
+    sun.position.copy(sun.target.position).addScaledVector(sunDir, 190);
   };
   return sky;
 }
 
 const STAND_S = [-34, -6, 34, 62]; // where along the lap the grandstands by the start stand (both sides)
-const PATCH = 96; // metres across one patch of scattered scenery (see scatter)
+
+// Terrain coordinates are relative to each course centre. All five courses
+// use the same seeded land, then vary the height, tint and cut for the road.
+// Reuse only three floats per grid point, never a track or its GPU resources.
+const SIZE = 4200, SEG = 250, step = SIZE / SEG;
+const terrainNoise = makeNoise2D(77);
+const hills = (x, z) => fbm(terrainNoise, x * 0.0035, z * 0.0035, 4) * 16;
+const detail = (x, z) => fbm(terrainNoise, x * 0.021 + 40, z * 0.021, 2) * 1.3 +
+  smoothstep(820, 1750, Math.hypot(x, z)) * 120 - 3;
+let relief;
+function landGrid() {
+  if (relief) return relief;
+  const grid = new Float32Array(3 * (SEG + 1) ** 2);
+  for (let row = 0, i = 0; row <= SEG; row++) {
+    const z = row * step - SIZE / 2;
+    for (let column = 0; column <= SEG; column++) {
+      const x = column * step - SIZE / 2;
+      grid[i++] = hills(x, z);
+      grid[i++] = detail(x, z);
+      grid[i++] = fbm(terrainNoise, x * 0.006 + 9, z * 0.006 - 4, 3) * 0.5 + 0.5;
+    }
+  }
+  relief = grid;
+  return grid;
+}
 
 // Everything that belongs to one track: terrain, rocks, plants, grandstands,
 // gantry, billboards, balloons, clouds. All of it goes into `scene` (a group
@@ -94,7 +164,7 @@ const PATCH = 96; // metres across one patch of scattered scenery (see scatter)
 // keepOut: [{x, z, r}] spots that scattered scenery must stay clear of.
 // lane: [from, to] along the lap where the pit lane runs down the right-hand
 // side (no posts, tyres or plants there), or null.
-export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = {}) {
+export function buildWorld(scene, track, theme, { keepOut = [], lane = null, pitS = null } = {}) {
   const inLane = (s, side) => !!lane && side < 0 && s > lane[0] - 2 && s < lane[1] + 2;
   // Where nothing may grow: [{x, z, r}], filled in below (pit lane, grandstands).
   // A plant that lands there is still made (so every other one falls exactly
@@ -103,7 +173,27 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
   const rnd = mulberry32(20261110);
   const noise = makeNoise2D(77);
   const F = track.constructor.frame();
-  const world = { updaters: [] };
+  const world = {};
+  const fixtures = new Map();
+  // Keep the authored transforms for placement and clearance checks. Once the
+  // layout is complete, combine fixed copies sharing geometry and finish.
+  function fixture(mesh) {
+    if (!fixtures.has(mesh.geometry)) fixtures.set(mesh.geometry, []);
+    fixtures.get(mesh.geometry).push(mesh);
+  }
+  world.batchFixtures = () => {
+    scene.updateMatrixWorld(true);
+    for (const [geometry, parts] of fixtures) {
+      const copies = new THREE.InstancedMesh(geometry, parts[0].material, parts.length);
+      parts.forEach((part, i) => {
+        copies.setMatrixAt(i, part.matrixWorld);
+        part.removeFromParent();
+      });
+      copies.matrixAutoUpdate = false;
+      scene.add(copies);
+    }
+    fixtures.clear();
+  };
   let bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity;
   for (const p of track.pts) {
     bx0 = Math.min(bx0, p.x); bx1 = Math.max(bx1, p.x);
@@ -111,19 +201,36 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
   }
   const centre = { x: (bx0 + bx1) / 2, z: (bz0 + bz1) / 2 };
   // +1 if the outside of the loop is left of the road at s, else -1
-  const outside = (s) => {
-    track.sample(s, F);
-    return F.side.x * (F.pos.x - centre.x) + F.side.z * (F.pos.z - centre.z) > 0 ? 1 : -1;
-  };
+  const outside = (s, f = track.sample(s, F)) =>
+    f.side.x * (f.pos.x - centre.x) + f.side.z * (f.pos.z - centre.z) > 0 ? 1 : -1;
   const speedway = !!theme.speedway;
 
   // ------------------------------------------------------------ ground maths
   const n = track.n;
   const coarseStep = 4;
   const near = { d: 0, y: 0, i: 0 };
-  function nearest(x, z) {
-    let best = 1e12, bi = 0;
+  // Cache the possible winners for each patch of ground. Moving from its
+  // centre to a corner can shorten one distance and lengthen another by at
+  // most half the diagonal each. This preserves the original search and ties.
+  const cell = 48, cells = new Map(), distances = new Float64Array(n);
+  function candidates(ix, iz) {
+    const x = (ix + 0.5) * cell, z = (iz + 0.5) * cell;
+    let best = Infinity;
     for (let i = 0; i < n; i += coarseStep) {
+      const dx = track.pts[i].x - x, dz = track.pts[i].z - z;
+      distances[i] = dx * dx + dz * dz;
+      best = Math.min(best, distances[i]);
+    }
+    const limit = (Math.sqrt(best) + Math.SQRT2 * cell) ** 2, list = [];
+    for (let i = 0; i < n; i += coarseStep) if (distances[i] <= limit) list.push(i);
+    return list;
+  }
+  function nearest(x, z) {
+    const ix = Math.floor(x / cell), iz = Math.floor(z / cell), key = ix + ',' + iz;
+    let list = cells.get(key);
+    if (!list) cells.set(key, list = candidates(ix, iz));
+    let best = Infinity, bi = 0;
+    for (const i of list) {
       const p = track.pts[i];
       const dx = p.x - x, dz = p.z - z;
       const d = dx * dx + dz * dz;
@@ -142,26 +249,22 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
     near.i = fi;
     return near;
   }
+  const amplitude = theme.hills ?? 1;
   const natural = (x, z) => {
-    const r = Math.hypot(x - centre.x, z - centre.z);
-    return (
-      fbm(noise, x * 0.0035, z * 0.0035, 4) * 16 * (theme.hills ?? 1) +
-      fbm(noise, x * 0.021 + 40, z * 0.021, 2) * 1.3 +
-      smoothstep(820, 1750, r) * 120 - 3
-    );
+    const u = x - centre.x, v = z - centre.z;
+    return hills(u, v) * amplitude + detail(u, v);
   };
   const BANK_END = ROAD_HALF + 9;
   const FAR = 130; // from here on out the ground is the natural land alone
-  const terrainY = (x, z) => {
+  const terrainY = (x, z, height = natural(x, z)) => {
     // Most of the land is far outside the box round the track: no need to look
     // for the nearest piece of road (the slow part) to know it is over FAR away.
-    if (x < bx0 - FAR || x > bx1 + FAR || z < bz0 - FAR || z > bz1 + FAR) return natural(x, z);
+    if (x < bx0 - FAR || x > bx1 + FAR || z < bz0 - FAR || z > bz1 + FAR) return height;
     const q = nearest(x, z);
-    return lerp(q.y - 1.5, natural(x, z), smoothstep(BANK_END, FAR, q.d));
+    return lerp(q.y - 1.5, height, smoothstep(BANK_END, FAR, q.d));
   };
   // Height of whatever you would stand on at (x, z): shoulder, bank or terrain.
-  const surfaceY = (x, z) => {
-    const q = nearest(x, z);
+  const surfaceY = (x, z, q = nearest(x, z)) => {
     const d = q.d, y = q.y;
     if (d <= ROAD_HALF + 5.5) return y - 0.04;
     const bank = y - 0.04 - (1.76 * (d - ROAD_HALF - 5.5)) / 7;
@@ -172,24 +275,41 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
 
   // ------------------------------------------------------------ terrain
   {
-    const SIZE = 4200, SEG = 250;
-    const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
-    g.rotateX(-Math.PI / 2);
-    g.translate(centre.x, 0, centre.z);
-    const p = g.attributes.position;
-    const col = new Float32Array(p.count * 3);
-    const [cA, cB, cC] = theme.ground.map((h) => new THREE.Color(h));
+    const grid = landGrid();
+    const rowWidth = SEG + 1, count = rowWidth ** 2;
+    const g = new THREE.BufferGeometry();
+    const p = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+    const uv = new THREE.BufferAttribute(new Float32Array(count * 2), 2);
+    const col = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+    const normals = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+    const [cA, cB, cC] = theme.ground.map(h => new THREE.Color(h));
     const c = new THREE.Color();
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i), z = p.getZ(i);
-      const y = terrainY(x, z);
-      p.setY(i, y);
-      const k = fbm(noise, x * 0.006 + 9, z * 0.006 - 4, 3) * 0.5 + 0.5;
-      c.copy(cA).lerp(cB, k).lerp(cC, smoothstep(18, 90, y));
-      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    for (let row = 0, i = 0; row <= SEG; row++) {
+      const z = centre.z + row * step - SIZE / 2;
+      for (let column = 0; column <= SEG; column++, i++) {
+        const x = centre.x + column * step - SIZE / 2;
+        const y = terrainY(x, z, grid[3 * i] * amplitude + grid[3 * i + 1]);
+        p.setXYZ(i, x, y, z);
+        uv.setXY(i, column / SEG, 1 - row / SEG);
+        const k = grid[3 * i + 2];
+        c.copy(cA).lerp(cB, k).lerp(cC, smoothstep(18, 90, y));
+        col.setXYZ(i, c.r, c.g, c.b);
+      }
     }
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.computeVertexNormals();
+    // Central differences on the regular height field give both neighbouring
+    // tiles the same normal without walking all 125,000 triangles.
+    const normal = new THREE.Vector3();
+    for (let row = 0, i = 0; row <= SEG; row++) {
+      for (let column = 0; column <= SEG; column++, i++) {
+        const dx = p.getY(column ? i - 1 : i) - p.getY(column < SEG ? i + 1 : i);
+        const dz = p.getY(row ? i - rowWidth : i) - p.getY(row < SEG ? i + rowWidth : i);
+        normal.set(dx, 2 * step, dz).normalize().toArray(normals.array, i * 3);
+      }
+    }
+    g.setAttribute('position', p);
+    g.setAttribute('uv', uv);
+    g.setAttribute('normal', normals);
+    g.setAttribute('color', col);
     const tex = sandTexture();
     tex.repeat.set(530, 530);
     tex.anisotropy = 4;
@@ -202,18 +322,22 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
       for (let x = 0; x < SEG; x += tile) {
         const part = new THREE.BufferGeometry(), bounds = new THREE.Box3();
         for (const [name, attr] of Object.entries(g.attributes)) part.setAttribute(name, attr);
-        const indices = new g.index.array.constructor(tile * tile * 6);
+        const indices = new Uint16Array(tile * tile * 6);
+        let j = 0;
         for (let row = 0; row <= tile; row++) {
-          const start = ((z + row) * SEG + x) * 6;
-          if (row < tile) indices.set(g.index.array.subarray(start, start + tile * 6), row * tile * 6);
           for (let col = 0; col <= tile; col++) {
-            bounds.expandByPoint(point.fromBufferAttribute(p, (z + row) * (SEG + 1) + x + col));
+            const i = (z + row) * rowWidth + x + col;
+            bounds.expandByPoint(point.fromBufferAttribute(p, i));
+            if (row === tile || col === tile) continue;
+            indices[j++] = i; indices[j++] = i + rowWidth; indices[j++] = i + 1;
+            indices[j++] = i + rowWidth; indices[j++] = i + rowWidth + 1; indices[j++] = i + 1;
           }
         }
         part.setIndex(new THREE.BufferAttribute(indices, 1));
         part.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
         const m = new THREE.Mesh(part, mat);
-        m.receiveShadow = true;
+        m.receiveShadow = bounds.max.x >= bx0 - 80 && bounds.min.x <= bx1 + 80 &&
+          bounds.max.z >= bz0 - 80 && bounds.min.z <= bz1 + 80;
         scene.add(m);
       }
     }
@@ -266,19 +390,20 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
       m.scale.set(R, H, R * (0.8 + rnd() * 0.4));
       m.rotation.y = rnd() * TAU;
       scene.add(m);
+      fixture(m);
       mesas.push({ x, z, r: Math.max(m.scale.x, m.scale.z) * 1.4, top: m.position.y + H }); // 1.4: where it bulges most
     }
   }
 
   // ------------------------------------------------------------ scatter helpers
   const dummy = new THREE.Object3D();
-  // One mesh for all the scenery of a kind, always drawn. With patch: true it is
-  // dealt out over square patches of land instead, PATCH metres across, one mesh
+  // One mesh for all the scenery of a kind, always drawn. A positive patch
+  // size deals out copies over squares of that width in metres, one mesh
   // a patch: a patch out of the camera's sight, or out of the sun shadow's
   // reach, is then not drawn at all. That is worth its extra draw calls only for
   // scenery with a lot of triangles. Setting o.visible = false in place() keeps
   // a thing's turn (and its colour) but leaves it out.
-  function scatter(geo, mat, count, place, { shadow = false, colors = null, patch = false } = {}) {
+  function scatter(geo, mat, count, place, { shadow = false, colors = null, patch = 0 } = {}) {
     const c = new THREE.Color();
     const patches = new Map();
     let k = 0;
@@ -292,7 +417,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
       k++;
       if (!dummy.visible) continue;
       dummy.updateMatrix();
-      const key = patch ? Math.floor(dummy.position.x / PATCH) + ',' + Math.floor(dummy.position.z / PATCH) : '';
+      const key = patch ? Math.floor(dummy.position.x / patch) + ',' + Math.floor(dummy.position.z / patch) : '';
       let p = patches.get(key);
       if (!p) patches.set(key, p = { m: [], c: [] });
       for (let e = 0; e < 16; e++) p.m.push(dummy.matrix.elements[e]);
@@ -320,9 +445,10 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
     if (speedway && side === outside(s) && d < SPEEDWAY_BAND) return false; // the stands are there
     track.sample(s, F);
     const x = F.pos.x + F.side.x * side * d, z = F.pos.z + F.side.z * side * d;
-    if (nearest(x, z).d < dMin - 0.5) return false; // would land on another piece of track
+    const q = nearest(x, z);
+    if (q.d < dMin - 0.5) return false; // would land on another piece of track
     if (keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r)) return false;
-    obj.position.set(x, surfaceY(x, z) - sink, z);
+    obj.position.set(x, surfaceY(x, z, q) - sink, z);
     if (cleared.some((k) => Math.hypot(x - k.x, z - k.z) < k.r)) obj.visible = false; // where the pit lane or a grandstand is
     obj.rotation.y = rnd() * TAU;
     return true;
@@ -347,8 +473,13 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
   }
   // the billboards (built further down): where each stands, and which side of the road
   const adSpots = [0.148, 0.279, 0.415, 0.552, 0.7, 0.842].map((f) => f * track.length);
-  // outside of the bend; on the speedway the stands are there, so inside
-  const adSide = (s) => (speedway ? -outside(s) : track.curvatureAt(s) > 0 ? -1 : 1);
+  // outside of the bend; on the speedway the stands are there, so inside.
+  // Never on the right side along the pit lane or garages.
+  const adSide = (s) => {
+    const side = speedway ? -outside(s) : track.curvatureAt(s) > 0 ? -1 : 1;
+    if (lane && side < 0 && s > lane[0] - 25 && s < lane[1] + 25) return 1;
+    return side;
+  };
   for (const s of adSpots) {
     track.sample(s, F);
     const d = adSide(s) * (ROAD_HALF + 17);
@@ -379,7 +510,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
   {
     let geo;
     if (theme.plant === 'cactus') {
-      const cap = (r, len) => new THREE.CapsuleGeometry(r, len, 4, 10);
+      const cap = (r, len) => new THREE.CapsuleGeometry(r, len, 3, 8);
       const trunk = cap(0.34, 2.8).translate(0, 1.7, 0);
       const a1 = cap(0.22, 0.6).rotateZ(Math.PI / 2).translate(0.6, 1.5, 0);
       const a2 = cap(0.22, 0.9).translate(1.0, 2.05, 0);
@@ -412,7 +543,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
       if (!beside(o, ROAD_HALF + 7, ROAD_HALF + 85)) return false;
       const k = 0.7 + rnd() * 0.9;
       o.scale.set(k, k * (0.85 + rnd() * 0.4), k);
-    }, { shadow: true, colors: theme.plantColors, patch: theme.plant === 'cactus' }); // a cactus is about 900 triangles, a tree about 100
+    }, { shadow: true, colors: theme.plantColors, patch: theme.plant === 'cactus' ? 108 : 300 }); // a cactus is 560 triangles, a tree about 100
     // Reuse the plant transforms for snow shelves, branching crowns or
     // a pair of flowers at the tips of the cactus arms.
     const pine = theme.plant === 'pine', desert = theme.plant === 'cactus';
@@ -457,11 +588,11 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
       const k = 0.4 + Math.pow(rnd(), 3) * 3.2;
       o.scale.set(k * (0.8 + rnd() * 0.6), k * (0.5 + rnd() * 0.5), k * (0.8 + rnd() * 0.6));
       o.rotation.set(rnd() * 0.4, rnd() * TAU, rnd() * 0.4);
-    }, { shadow: true, colors: theme.rocks });
+    }, { colors: theme.rocks });
   }
   // dry bushes
   {
-    const geo = new THREE.IcosahedronGeometry(1, 1);
+    const geo = new THREE.IcosahedronGeometry(1, 0);
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
     scatter(geo, mat, 300, (o) => {
       if (!beside(o, ROAD_HALF + 6, ROAD_HALF + 110, 0.1)) return false;
@@ -501,10 +632,11 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
       track.sample(s, F);
       const d = ROAD_HALF + 4.8 + random() * 7;
       const x = F.pos.x + F.side.x * side * d, z = F.pos.z + F.side.z * side * d;
-      if (nearest(x, z).d < ROAD_HALF + 4.5) return false;
+      const q = nearest(x, z);
+      if (q.d < ROAD_HALF + 4.5) return false;
       if (keepOut.some(k => Math.hypot(x - k.x, z - k.z) < k.r) ||
           cleared.some(k => Math.hypot(x - k.x, z - k.z) < k.r)) return false;
-      o.position.set(x, surfaceY(x, z) - 0.09, z);
+      o.position.set(x, surfaceY(x, z, q) - 0.09, z);
       o.rotation.y = random() * TAU;
       o.scale.setScalar(0.65 + random() * 0.85);
     });
@@ -552,7 +684,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
       track.sample(s, F);
       o.position.copy(F.pos).addScaledVector(F.side, side * (ROAD_HALF + 3.4));
       o.position.y -= 0.05;
-    }, { shadow: true, colors: (i) => (Math.floor(i / 3) % 2 ? '#f4f1ea' : '#e2362b') });
+    }, { patch: 300, colors: (i) => (Math.floor(i / 3) % 2 ? '#f4f1ea' : '#e2362b') });
   }
 
   // red and white arrow boards round the outside of each hairpin, pointing the
@@ -578,13 +710,22 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
     };
     const white = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.6 });
     const boardGeo = new THREE.BoxGeometry(2.6, 1.6, 0.14).translate(0, 1.85, 0);
+    // BoxGeometry puts +Z fifth. Move that painted face behind the five
+    // white faces in the index buffer so each finish takes just one draw.
+    const indices = boardGeo.index.array;
+    const front = indices.slice(24, 30);
+    indices.copyWithin(24, 30);
+    indices.set(front, 30);
+    boardGeo.clearGroups();
+    boardGeo.addGroup(0, 30, 0);
+    boardGeo.addGroup(30, 6, 1);
     const put = (list) => (o, i) => { o.position.copy(list[i].pos); o.rotation.y = list[i].rotY; };
     for (const left of [true, false]) {
       const these = boards.filter((b) => b.left === left);
       if (!these.length) continue;
       const face = new THREE.MeshStandardMaterial({ map: arrow(left), roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.12 });
       face.emissiveMap = face.map;
-      scatter(boardGeo, [white, white, white, white, face, white], these.length, put(these), { shadow: true });
+      scatter(boardGeo, [white, face], these.length, put(these), { shadow: true });
     }
     scatter(new THREE.BoxGeometry(0.14, 1.2, 0.14).translate(0, 0.6, 0), white, boards.length, put(boards));
   }
@@ -593,7 +734,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
   const seats = []; // x, y, z of everyone in the stands
   {
     const concrete = new THREE.MeshStandardMaterial({ color: 0xd9d2c6, roughness: 0.9 });
-    const roofs = ['#e2362b', '#2f7fe6', '#f5b81f'].map((h) => new THREE.MeshStandardMaterial({ color: h, roughness: 0.55 }));
+    const roofs = ['#e2362b', '#2f7fe6', '#f5b81f'].map(h => new THREE.Color(h));
     const steel = new THREE.MeshStandardMaterial({ color: 0x51565f, roughness: 0.5, metalness: 0.6 });
     const TIERS = 6, WIDTH = 24, RISE = 0.62, RUN = 1.35;
     // Cast the steps as one piece and fit the safety rail across the front.
@@ -605,7 +746,24 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
     }
     for (const h of [0.35, 0.81]) rails.push(new THREE.BoxGeometry(WIDTH, 0.051, 0.052).translate(0, base + RISE + h, 0.67));
     for (let x = -12; x <= 12; x += 2) rails.push(new THREE.BoxGeometry(0.056, 0.84, 0.055).translate(x, base + RISE + 0.4, 0.67));
-    const tiers = mergeGeometries(steps), rail = mergeGeometries(rails);
+    steps.push(new THREE.BoxGeometry(WIDTH, base, TIERS * RUN + 0.6)
+      .translate(0, base / 2, -(TIERS * RUN) / 2 + 0.3));
+    for (const px of [-WIDTH / 2 + 0.4, 0, WIDTH / 2 - 0.4]) {
+      rails.push(new THREE.CylinderGeometry(0.16, 0.16, TIERS * RISE + 4.6, 8)
+        .translate(px, base + (TIERS * RISE + 4.6) / 2, -TIERS * RUN + 0.5));
+    }
+    const roof = mergeGeometries([
+      new THREE.BoxGeometry(WIDTH, 0.36, 0.04).translate(0, base + 0.38, RUN / 2 + 0.02),
+      new THREE.BoxGeometry(WIDTH + 1.5, 0.3, TIERS * RUN + 3.5).rotateX(-0.1)
+        .translate(0, base + TIERS * RISE + 4.2, -(TIERS * RUN) / 2 + 0.6),
+    ]);
+    const stands = STAND_S.length * (speedway ? 1 : 2);
+    const tiers = new THREE.InstancedMesh(mergeGeometries(steps), concrete, stands);
+    const rail = new THREE.InstancedMesh(mergeGeometries(rails), steel, stands);
+    const covers = new THREE.InstancedMesh(roof, new THREE.MeshStandardMaterial({ roughness: 0.55 }), stands);
+    tiers.receiveShadow = covers.castShadow = true;
+    scene.add(tiers, rail, covers);
+    const matrix = new THREE.Matrix4();
     let idx = 0;
     const local = new THREE.Vector3();
     for (const s of STAND_S) {
@@ -616,35 +774,17 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
         const xAxis = new THREE.Vector3().crossVectors(Y, zAxis).normalize();
         const origin = F.pos.clone().addScaledVector(F.side, sideSign * (ROAD_HALF + 12.5));
         origin.y -= 1.9;
-        const g = new THREE.Group();
-        g.matrix.makeBasis(xAxis, Y, zAxis).setPosition(origin);
-        g.matrix.decompose(g.position, g.quaternion, g.scale);
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(WIDTH, base, TIERS * RUN + 0.6), concrete);
-        plinth.position.set(0, base / 2, -(TIERS * RUN) / 2 + 0.3);
-        g.add(plinth);
-        const step = new THREE.Mesh(tiers, concrete);
-        step.castShadow = step.receiveShadow = true;
-        g.add(step, new THREE.Mesh(rail, steel));
-        const fascia = new THREE.Mesh(new THREE.BoxGeometry(WIDTH, 0.36, 0.04), roofs[idx % roofs.length]);
-        fascia.position.set(0, base + 0.38, RUN / 2 + 0.02);
-        g.add(fascia);
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(WIDTH + 1.5, 0.3, TIERS * RUN + 3.5), roofs[idx++ % roofs.length]);
-        roof.position.set(0, base + TIERS * RISE + 4.2, -(TIERS * RUN) / 2 + 0.6);
-        roof.rotation.x = -0.1;
-        roof.castShadow = true;
-        g.add(roof);
-        for (const px of [-WIDTH / 2 + 0.4, 0, WIDTH / 2 - 0.4]) {
-          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, TIERS * RISE + 4.6, 8), steel);
-          post.position.set(px, base + (TIERS * RISE + 4.6) / 2, -TIERS * RUN + 0.5);
-          g.add(post);
-        }
-        scene.add(g);
-        g.updateMatrixWorld(true);
+        matrix.makeBasis(xAxis, Y, zAxis).setPosition(origin);
+        tiers.setMatrixAt(idx, matrix);
+        rail.setMatrixAt(idx, matrix);
+        covers.setMatrixAt(idx, matrix);
+        covers.setColorAt(idx, roofs[idx % roofs.length]);
+        idx++;
         const yaw = Math.atan2(zAxis.x, zAxis.z);
         for (let t = 0; t < TIERS; t++) {
           for (let x = -WIDTH / 2 + 0.7; x < WIDTH / 2 - 0.5; x += 0.82) {
             if (rnd() < 0.08) continue;
-            local.set(x + (rnd() - 0.5) * 0.2, base + RISE * (t + 1), -t * RUN + 0.1).applyMatrix4(g.matrixWorld);
+            local.set(x + (rnd() - 0.5) * 0.2, base + RISE * (t + 1), -t * RUN + 0.1).applyMatrix4(matrix);
             seats.push(local.x, local.y, local.z, yaw);
           }
         }
@@ -659,8 +799,8 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
   let oval = null;
   if (speedway) {
     // the stands open for the row of garages (seven, BOX_GAP apart)
-    oval = buildSpeedway(scene, track, { outside, gaps: [[PIT_S - 50, PIT_S + 50]], wallGaps: lane ? [lane] : null, rnd });
-    for (const v of oval.spots) seats.push(v);
+    const pitAt = pitS ?? (lane ? lane[0] + LANE_FROM : PIT_S);
+    oval = buildSpeedway(scene, track, { outside, gaps: [[pitAt - 50, pitAt + 50]], wallGaps: lane ? [lane] : null, rnd, spots: seats });
     world.crowdEverywhere = true;
   }
   const crowd = buildCrowd(scene, seats, rnd, { winter: !!theme.snow });
@@ -721,7 +861,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
     g.add(housing);
     for (let i = 0; i < 5; i++) {
       const mat = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, roughness: 0.3, emissive: 0x000000 });
-      const lens = new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), mat);
+      const lens = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 8), mat);
       lens.scale.z = 0.45;
       lens.position.set((i - 2) * 1.75, 7.3, 0.52);
       g.add(lens);
@@ -750,6 +890,16 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
       ['SUNNY OIL', 'Slippery since forever', '#2f8cff', '#ffffff', '#ffd21f'],
     ];
     const steel = new THREE.MeshStandardMaterial({ color: 0x4a4038, roughness: 0.8 });
+    const postGeo = new THREE.BoxGeometry(0.5, 6, 0.5);
+    const board = new THREE.BoxGeometry(14, 6.1, 0.4);
+    // Share a single draw for the back and the four steel edges.
+    const indices = board.index.array;
+    const front = indices.slice(24, 30);
+    indices.copyWithin(24, 30, 36);
+    indices.set(front, 30);
+    board.clearGroups();
+    board.addGroup(0, 30, 0);
+    board.addGroup(30, 6, 1);
     adSpots.forEach((s, i) => {
       const [big, small, bg, fg, accent] = ads[i % ads.length];
       const c = makeCanvas(1024, 448), ctx = c.getContext('2d');
@@ -781,14 +931,14 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
       pos.y = surfaceY(pos.x, pos.z) - 0.5;
       g.matrix.makeBasis(xAxis, Y, zAxis).setPosition(pos);
       g.matrix.decompose(g.position, g.quaternion, g.scale);
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(14, 6.1, 0.4), [steel, steel, steel, steel, face, steel]);
+      const panel = new THREE.Mesh(board, [steel, face]);
       panel.position.y = 8.2;
       panel.castShadow = true;
       g.add(panel);
       for (const px of [-5, 5]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.5, 6, 0.5), steel);
+        const post = new THREE.Mesh(postGeo, steel);
         post.position.set(px, 3, -0.2);
-        post.castShadow = true;
+        fixture(post);
         g.add(post);
       }
       scene.add(g);
@@ -839,8 +989,16 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
 
   // ------------------------------------------------------------ clouds
   {
-    const geo = new THREE.IcosahedronGeometry(1, 2);
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, emissive: 0xffb48a, emissiveIntensity: 0.32, fog: false });
+    const geo = new THREE.IcosahedronGeometry(1, 1);
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+    // Warm shaded undersides and sunlit edges. The puffs never rotate.
+    const normals = geo.attributes.normal, colors = new Float32Array(normals.count * 3);
+    const n = new THREE.Vector3(), c = new THREE.Color(), shade = new THREE.Color(0.66, 0.44, 0.31), lit = new THREE.Color(1.85, 1.53, 1.42);
+    for (let i = 0; i < normals.count; i++) {
+      n.fromBufferAttribute(normals, i);
+      c.copy(shade).lerp(lit, smoothstep(-0.9, 0.75, n.y + n.x * 0.45 + n.z * 0.22)).toArray(colors, i * 3);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const puffs = [];
     for (let cI = 0; cI < 22; cI++) {
       const a = rnd() * TAU, r = 900 + rnd() * 2200;
@@ -868,12 +1026,12 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
 
   // ------------------------------------------------------------ per-frame
   // eye: the camera's position, so far-away stands can be drawn more simply
-  world.update = (dt, t, excite, eye = null) => {
+  world.update = (dt, t, excite, eye = null, frustum = null) => {
     for (const b of balloons) {
       b.g.position.y = b.y + Math.sin(t * 0.25 + b.ph) * 5;
       b.g.rotation.y = t * 0.03 + b.ph;
     }
-    crowd.update(dt, excite, eye);
+    crowd.update(dt, excite, eye, frustum);
     if (oval) oval.update(dt);
   };
 

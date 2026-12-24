@@ -7,9 +7,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#1a1220">
 <title>Vroom Valley Grand Prix</title>
-<link rel="stylesheet" href="build-6e051ac/style.css">
+<link rel="stylesheet" href="build-f8b2e09/style.css">
 <script type="importmap">
-{ "imports": { "three": "./build-6e051ac/lib/three/core/three.module.js", "three/addons/": "./build-6e051ac/lib/three/examples/jsm/" } }
+{ "imports": { "three": "./build-f8b2e09/lib/three/core/three.module.js", "three/addons/": "./build-f8b2e09/lib/three/examples/jsm/" } }
 </script>
 </head>
 <body>
@@ -47,7 +47,7 @@
 <div id="hud" class="hidden">
   <div id="place"><span id="placeNum">1</span><sup id="placeSuf">st</sup></div>
   <div id="cupChip" class="hidden" aria-label="Johan Cup race">🏆 RACE <b id="cupNo">1</b><i>/</i><span id="cupOf">5</span></div>
-  <div id="lap">LAP <b id="lapNum">1</b><i>/</i><span id="lapTotal">2</span></div>
+  <div id="lap" aria-label="Lap status" aria-live="polite"><span class="laplbl">LAP</span> <b id="lapNum">1</b><i>/</i><span id="lapTotal">2</span></div>
   <div id="speedo">
     <div class="bar"><div id="speedFill"></div></div>
     <div class="num"><b id="speedNum">0</b><small>MPH</small></div>
@@ -97,6 +97,6 @@
 
 <button id="view" aria-label="Race through the car’s eyes">🚗</button>
 <button id="mute" aria-label="Sound on or off">🔊</button>
-<script type="module" src="build-6e051ac/src/main.js"></script>
+<script type="module" src="build-f8b2e09/src/main.js"></script>
 </body>
 </html>

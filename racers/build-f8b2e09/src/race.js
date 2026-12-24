@@ -58,6 +58,14 @@ export function pickup(v, vTop) {
   return v < vTop ? LAUNCH_ACCEL * Math.max(1 - v / vTop, TOP_PULL) : 0;
 }
 
+// Clamped lap status for the HUD: always 1..total, never 0 or total + 1.
+export function lapStatus(currentLap, totalLaps) {
+  const total = Math.max(1, Math.floor(Number(totalLaps) || 1));
+  const raw = Number.isFinite(currentLap) ? Math.floor(currentLap) : 1;
+  const current = clamp(raw, 1, total);
+  return { current, total, text: `LAP ${current}/${total}`, isFinal: current === total };
+}
+
 export class Race {
   // course: { pads: [{s, lat}], ramp: {s, len, h} | null, walls: [{s}],
   // mud: [{s, len, lat, halfW}], branches: [{s, side, lat, halfW}],
@@ -587,5 +595,9 @@ export class Race {
 
   lapOf(car) {
     return clamp(Math.floor(Math.max(0, car.s) / this.L) + 1, 1, this.laps);
+  }
+
+  lapStatusOf(car) {
+    return lapStatus(this.lapOf(car), this.laps);
   }
 }
