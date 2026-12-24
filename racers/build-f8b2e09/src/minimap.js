@@ -3,6 +3,8 @@
 // bigger, ringed in white and drawn on top.
 import { Track } from './track.js';
 import { RAINBOW } from './car.js';
+import { LANE_FROM, LANE_TO } from './pitlane.js';
+import { smoothstep } from './util.js';
 
 export class Minimap {
   constructor(canvas, track, course, specs) {
@@ -105,6 +107,36 @@ export class Minimap {
     };
     across(0, 90, 3.2 * u, '#1a1220');
     across(0, 78, 1.8 * u, '#ffffff');
+
+    // pit lane: a neat bypass on the right side of the road with a bright pit-box strip
+    const pit = this.course.pit;
+    if (pit) {
+      const s0 = pit.s - LANE_FROM, s1 = pit.s + LANE_TO;
+      const off = (6.2 * u * r) / this.k;
+      const trace = (a, b, full = false) => {
+        const steps = Math.max(8, Math.ceil((b - a) / 8));
+        g.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const s = a + ((b - a) * i) / steps;
+          const blend = full ? 1 : smoothstep(0, 34, s - s0) * smoothstep(0, 34, s1 - s);
+          t.sample(s, f);
+          const [x, y] = this._xy(f.pos.x - f.side.x * off * blend, f.pos.z - f.side.z * off * blend);
+          if (i === 0) g.moveTo(x, y);
+          else g.lineTo(x, y);
+        }
+        g.stroke();
+      };
+      g.lineCap = 'round';
+      g.strokeStyle = '#1a1220';
+      g.lineWidth = 4.2 * u * r;
+      trace(s0, s1);
+      g.strokeStyle = '#d7d1c6';
+      g.lineWidth = 2.2 * u * r;
+      trace(s0, s1);
+      g.strokeStyle = '#ffd21f';
+      g.lineWidth = 2.4 * u * r;
+      trace(pit.s - 36, pit.s + 36, true);
+    }
 
     // mud: brown blobs; the wall: a short brick-red bar across the road
     for (const m of this.course.mud || []) {

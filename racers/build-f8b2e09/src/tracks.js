@@ -3,9 +3,10 @@
 //
 // Points are x, height, z in metres. The first point is the start/finish line,
 // in the middle of a straight that runs at least 120 m either way (grid,
-// grandstands, gantry and the pit box all sit on it). The road is a smooth
-// closed curve through the points.
-import { COURSE, makeCourse, padsFrom, rampAt, mudAt, branchAt, PIT_S } from './course.js';
+// grandstands and gantry sit on it). Each track puts its pit lane on a straight
+// or gentle stretch around the midpoint of the lap. The road is a smooth closed
+// curve through the points.
+import { COURSE, makeCourse, padsFrom, rampAt, mudAt, branchAt } from './course.js';
 
 const arc = (cx, cz, r, a0, a1, steps, y = () => 0) => {
   const out = [];
@@ -133,13 +134,13 @@ export const TRACKS = [
     ],
     course: makeCourse({
       pads: padsFrom([
-        [255, 1], [390, 5], [600, 0], [780, 6], [960, 2], [1145, 2], [1145, 3], [1145, 4],
-        [1320, 5], [1575, 0], [1875, 6], [2025, 1], [2345, 5],
+        [255, 1], [390, 5], [600, 0], [780, 6], [960, 2], [1325, 5],
+        [1390, 2], [1390, 3], [1390, 4], [1575, 0], [1875, 6], [2025, 1], [2345, 5],
       ]),
-      ramp: rampAt(1185),
-      walls: [{ s: 1395 }],
+      ramp: rampAt(1430),
+      walls: [{ s: 1640 }],
       mud: [mudAt(450, 'left'), mudAt(1725, 'middle'), mudAt(2185, 'right')],
-      pit: { s: PIT_S },
+      pit: { s: 1220 },
     }),
   },
   {
@@ -150,12 +151,12 @@ export const TRACKS = [
     course: makeCourse({
       pads: padsFrom([
         [255, 1], [450, 5], [630, 0], [840, 6], [1050, 2], [1230, 5],
-        [1500, 0], [1650, 4], [1955, 2], [1955, 3], [1955, 4], [2340, 1], [2580, 5],
+        [1500, 0], [1650, 4], [2090, 2], [2090, 3], [2090, 4], [2340, 1], [2580, 5],
       ]),
-      ramp: rampAt(1995),
-      walls: [{ s: 2205 }],
-      mud: [mudAt(720, 'left'), mudAt(1350, 'middle'), mudAt(1725, 'right')],
-      pit: { s: PIT_S },
+      ramp: rampAt(2130),
+      walls: [{ s: 2245 }],
+      mud: [mudAt(720, 'left'), mudAt(1350, 'middle'), mudAt(1560, 'right')],
+      pit: { s: 1960 },
     }),
   },
   {
@@ -173,9 +174,9 @@ export const TRACKS = [
         [1425, 0], [1800, 1], [2025, 5], [2400, 0], [2625, 6],
       ]),
       ramp: rampAt(1230),
-      walls: [{ s: 1635 }],
+      walls: [{ s: 1880 }],
       mud: [mudAt(450, 'right'), mudAt(960, 'left'), mudAt(2250, 'middle')],
-      pit: { s: PIT_S },
+      pit: { s: 1680 },
     }),
   },
   {
@@ -187,13 +188,13 @@ export const TRACKS = [
     course: makeCourse({
       pads: padsFrom([
         [255, 1], [460, 5], [600, 0], [920, 2], [1040, 5], [1170, 1],
-        [1350, 0], [1500, 6], [1685, 2], [1685, 3], [1685, 4], [2220, 5], [2640, 6],
+        [1350, 0], [1500, 6], [1930, 2], [1930, 3], [1930, 4], [2220, 5], [2640, 6],
       ]),
-      ramp: rampAt(1725),
-      walls: [{ s: 2010 }],
+      ramp: rampAt(1970),
+      walls: [{ s: 2085 }],
       mud: [mudAt(675, 'left'), mudAt(1230, 'middle'), mudAt(2400, 'right')],
       branches: [branchAt(1110, -1), branchAt(2535, 1)],
-      pit: { s: PIT_S },
+      pit: { s: 1790 },
     }),
   },
 ];

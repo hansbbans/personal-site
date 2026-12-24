@@ -58,12 +58,11 @@ export class FoamWall {
     this.basis = frameMatrix(track, wall.s);
     const span = (ROAD_HALF + 0.5) * 2;
     const bw = span / COLS;
-    const geo = new RoundedBoxGeometry(bw * 0.97, BRICK_H * 0.95, WALL_T, 2, 0.12);
+    const geo = new RoundedBoxGeometry(bw * 0.97, BRICK_H * 0.95, WALL_T, 1, 0.12);
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
     this.mesh = new THREE.InstancedMesh(geo, mat, COLS * ROWS + ROWS);
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
-    this.mesh.frustumCulled = false;
     this.bricks = [];
     const rnd = mulberry32(7);
     const c = new THREE.Color();
@@ -100,14 +99,17 @@ export class FoamWall {
     for (const sx of [-1, 1]) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.34, H + 2.6, 16), postMat);
       post.position.set(sx * (span / 2 + 0.55), (H + 2.6) / 2, 0);
-      post.castShadow = true;
       post.applyMatrix4(this.basis);
       this.group.add(post);
     }
     const tex = signTexture('CRASH WALL!', '#ffd21f', '#e2362b', '#1a1220');
     const signMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.2 });
     const edgeMat = new THREE.MeshStandardMaterial({ color: 0x1a1220, roughness: 0.6 });
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(span + 1.6, 1.5, 0.3), [edgeMat, edgeMat, edgeMat, edgeMat, signMat, signMat]);
+    const board = new THREE.BoxGeometry(span + 1.6, 1.5, 0.3);
+    board.clearGroups();
+    board.addGroup(0, 24, 0);
+    board.addGroup(24, 12, 1);
+    const sign = new THREE.Mesh(board, [edgeMat, signMat]);
     sign.position.set(0, H + 2.0, 0);
     sign.castShadow = true;
     sign.applyMatrix4(this.basis);
@@ -119,6 +121,7 @@ export class FoamWall {
     this._s = new THREE.Vector3();
     this._p = new THREE.Vector3();
     this.update(0, true);
+    this.mesh.computeBoundingSphere();
   }
 
   // A car going at v m/s bursts through at lateral offset lat. Returns how
@@ -178,6 +181,8 @@ export class FoamWall {
       this.mesh.setMatrixAt(i, this._m);
     });
     this.active = busy;
+    // Resting bricks fit the original bounds. Flying bricks can leave them.
+    this.mesh.frustumCulled = busy === 0;
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 }
@@ -209,20 +214,20 @@ export class GoldRing {
     });
     this.hoop = new THREE.Group();
     this.hoop.position.y = ring.y;
-    const torus = new THREE.Mesh(new THREE.TorusGeometry(ring.r + tube, tube, 20, 72), this.mat);
+    const torus = new THREE.Mesh(new THREE.TorusGeometry(ring.r + tube, tube, 10, 48), this.mat);
     torus.castShadow = true;
     this.hoop.add(torus);
     // twinkling studs round the rim, so you can see it spin
     this.sparkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2b0, emissiveIntensity: 2.2, transparent: true });
     const studGeo = new THREE.OctahedronGeometry(0.34, 0);
-    this.studs = [];
+    this.studs = new THREE.InstancedMesh(studGeo, this.sparkMat, SPARKLE_N);
+    this.studs.boundingSphere = new THREE.Sphere(new THREE.Vector3(), ring.r + tube + 0.45);
+    const matrix = new THREE.Matrix4();
     for (let i = 0; i < SPARKLE_N; i++) {
       const a = (i / SPARKLE_N) * TAU;
-      const m = new THREE.Mesh(studGeo, this.sparkMat);
-      m.position.set(Math.cos(a) * (ring.r + tube), Math.sin(a) * (ring.r + tube), 0);
-      this.hoop.add(m);
-      this.studs.push(m);
+      this.studs.setMatrixAt(i, matrix.makeTranslation(Math.cos(a) * (ring.r + tube), Math.sin(a) * (ring.r + tube), 0));
     }
+    this.hoop.add(this.studs);
     this.group.add(this.hoop);
     this.state = 'on'; // 'on' | 'pop' (bursting) | 'off' | 'in' (coming back)
     this.t = 0;
@@ -254,7 +259,12 @@ export class GoldRing {
     this.t += dt;
     this.hoop.rotation.z = time * 0.9;
     this.hoop.position.y = this.ring.y + Math.sin(time * 2.2) * 0.12;
-    this.studs.forEach((m, i) => m.scale.setScalar(0.7 + 0.5 * Math.abs(Math.sin(time * 3 + i * 1.3))));
+    const matrices = this.studs.instanceMatrix;
+    for (let i = 0; i < SPARKLE_N; i++) {
+      const k = i * 16, scale = 0.7 + 0.5 * Math.abs(Math.sin(time * 3 + i * 1.3));
+      matrices.array[k] = matrices.array[k + 5] = matrices.array[k + 10] = scale;
+    }
+    matrices.needsUpdate = true;
     if (this.state === 'pop') {
       const k = clamp(this.t / 0.5, 0, 1);
       this._look(1 + k * 0.8, 1 - k);
@@ -320,7 +330,7 @@ function laneGeometry(track, s0, s1) {
     const s = s0 + ((s1 - s0) * k) / n;
     const w = LANE_W * smoothstep(0, 26, s - s0) * smoothstep(0, 26, s1 - s);
     track.sample(s, F);
-    for (const [lat, y] of [[LANE_IN + 0.05, PAVING], [LANE_IN - w, PAVING], [LANE_IN - w - 0.8, -1.1]]) {
+    for (const [lat, y] of [[LANE_IN + 0.05, PAVING], [LANE_IN - w, PAVING], [LANE_IN - w - 0.8, -1.8]]) {
       pos.push(F.pos.x + F.side.x * lat, F.pos.y + y, F.pos.z + F.side.z * lat);
       uv.push(-lat / 6, s / 6);
     }
@@ -444,7 +454,6 @@ export class PitBox {
     merged(parts.marks, yellow, false);
     const tyres = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.42, 0.42, 0.3, 18), new THREE.MeshStandardMaterial({ color: 0x17171b, roughness: 0.8 }), parts.tyres.length);
     parts.tyres.forEach((m, j) => tyres.setMatrixAt(j, m));
-    tyres.castShadow = true;
     tyres.receiveShadow = true;
     this.group.add(tyres);
     // a big sign on the roof over the middle garage
@@ -454,7 +463,11 @@ export class PitBox {
       const tex = signTexture('PIT STOP', '#e2362b', '#ffffff', '#1a1220');
       const signMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.2 });
       this.signMat = signMat;
-      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.3, 2.4, 12), [signMat, kit.dark, kit.dark, kit.dark, kit.dark, kit.dark]);
+      const panel = new THREE.BoxGeometry(0.3, 2.4, 12);
+      panel.clearGroups();
+      panel.addGroup(0, 6, 0);
+      panel.addGroup(6, 30, 1);
+      const sign = new THREE.Mesh(panel, [signMat, kit.dark]);
       sign.position.set(GX + 4.2, 6.2, 0);
       sign.applyMatrix4(basis);
       sign.castShadow = true;
@@ -480,15 +493,17 @@ export class PitBox {
   }
 
   update(dt, t) {
+    let active = false;
     for (let k = 0; k < this.n; k++) {
       const crew = this.crews[k];
       if (!crew.show) continue;
+      active = true;
       crew.update(dt, t);
       for (const p of crew.sparkles) this.sparkles.push(p);
       crew.sparkles.length = 0;
       if (!crew.show) this._idle(k);
     }
-    this.batch.update();
+    if (active) this.batch.update();
   }
 
   _idle(k) {
@@ -511,6 +526,10 @@ export class PitBox {
   dispose() {
     this.stop();
     this.batch.dispose();
+    this.disposeSigns();
+  }
+
+  disposeSigns() {
     for (const m of Object.values(this.kit.signs)) { m.map.dispose(); m.dispose(); }
   }
 }
@@ -536,7 +555,7 @@ function kitMaterials() {
 // following the road, with a skirt down its outer edge and its ends.
 function apronGeometry(track, s0, s1, latA, latB) {
   const F = Track.frame(), pos = [], idx = [];
-  const n = Math.ceil((s1 - s0) / 2), Y = 0.04, DOWN = -1.6;
+  const n = Math.ceil((s1 - s0) / 2), Y = 0.04, DOWN = -2.6;
   for (let k = 0; k <= n; k++) {
     const s = s0 + ((s1 - s0) * k) / n;
     track.sample(s, F);
@@ -545,7 +564,7 @@ function apronGeometry(track, s0, s1, latA, latB) {
     }
     if (k < n) {
       const i = k * 3;
-      idx.push(i, i + 4, i + 1, i, i + 3, i + 4, i + 1, i + 5, i + 2, i + 1, i + 4, i + 5);
+      idx.push(i, i + 1, i + 4, i, i + 4, i + 3, i + 1, i + 2, i + 5, i + 1, i + 5, i + 4);
     }
   }
   // the two ends, down to the ground

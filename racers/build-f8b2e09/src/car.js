@@ -3,6 +3,7 @@
 // and a face that is redrawn as the car looks around, blinks and reacts.
 import * as THREE from 'three';
 import { OFF } from './batch.js';
+import { batchPanels } from './panels.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -151,7 +152,7 @@ class Loft {
   }
   // A piece of the same surface, lifted slightly, with its own 0..1 UVs.
   // uvMap(uFrac, phiFrac) -> [x, y] decides which way up the picture goes.
-  patch(u0, u1, p0, p1, uvMap, { nu = 14, np = 18, offset = 0.012 } = {}) {
+  patch(u0, u1, p0, p1, uvMap, { nu = 10, np = 14, offset = 0.012 } = {}) {
     const pos = [], nor = [], uv = [], idx = [];
     const row = np + 1;
     for (let iu = 0; iu <= nu; iu++) {
@@ -218,7 +219,7 @@ const BODIES = {
       { z: 0.78, w: 0.74, y0: 0.82, y1: 1.08, n: 2.8 },
       { z: 1.04, w: 0.66, y0: 0.8, y1: 0.9, n: 2.6 },
     ],
-    res: { body: [64, 72], cabin: [40, 56] },
+    res: { body: [32, 36], cabin: [20, 28] },
     shield: { z: [0.37, 1.0], phi: 1.0 },
     sides: { z: [-1.0, 0.28], phi: [1.3, 2.12] },
     rear: { z: [-1.36, -0.72], phi: 0.82 },
@@ -261,7 +262,7 @@ const BODIES = {
       { z: 0.9, w: 0.64, y0: 0.76, y1: 0.86, n: 2.6 },
       { z: 1.05, w: 0.5, y0: 0.74, y1: 0.76, n: 2.4 },
     ],
-    res: { body: [64, 72], cabin: [44, 56] },
+    res: { body: [32, 36], cabin: [24, 28] },
     shield: { z: [0.2, 1.0], phi: 1.0 },
     sides: { z: [-1.0, 0.1], phi: [1.35, 2.1] },
     rear: { z: [-1.75, -1.0], phi: 0.8 },
@@ -300,7 +301,7 @@ const BODIES = {
       { z: 0.78, w: 0.84, y0: 1.0, y1: 1.1, n: 8 },
       { z: 0.8, w: 0.6, y0: 1.0, y1: 1.02, n: 6 },
     ],
-    res: { body: [48, 72], cabin: [48, 72] },
+    res: { body: [24, 36], cabin: [24, 36] },
     // upright and boxy: paint the eyes on flat from the front, or the square
     // corners squash the middle and smear the eyes out sideways
     shield: { z: [0.45, 0.8], phi: 1.15, front: true },
@@ -401,7 +402,7 @@ const BODIES = {
       { z: 0.55, w: 0.42, y0: 0.88, y1: 1.12, n: 2.6 },
       { z: 0.85, w: 0.3, y0: 0.88, y1: 0.95, n: 2.4 },
     ],
-    res: { body: [64, 56], cabin: [32, 48] },
+    res: { body: [32, 32], cabin: [20, 24] },
     shield: { z: [0.1, 0.85], phi: 1.1 },
     sides: null,
     rear: null,
@@ -460,7 +461,7 @@ function kit(name) {
   K.cabinGeo = cabin.geometry(...T.res.cabin);
   // windshield, seen from the front: flip both ways so the picture is upright
   const sh = T.shield;
-  K.windshield = cabin.patch(cu(sh.z[0]), cu(sh.z[1]), PI - sh.phi, PI + sh.phi, (uf, pf) => [1 - pf, 1 - uf], { nu: 16, np: sh.np ?? 28, offset: 0.014 });
+  K.windshield = cabin.patch(cu(sh.z[0]), cu(sh.z[1]), PI - sh.phi, PI + sh.phi, (uf, pf) => [1 - pf, 1 - uf], { nu: 12, np: sh.np ?? 18, offset: 0.014 });
   if (sh.front) frontUVs(K.windshield);
   K.glass = [];
   if (T.sides) {
@@ -527,7 +528,7 @@ function shared() {
     [0.25, -HW * 0.95], [0.33, -HW], [R - 0.035, -HW], [R - 0.008, -HW * 0.72], [R, -HW * 0.35],
     [R, HW * 0.35], [R - 0.008, HW * 0.72], [R - 0.035, HW], [0.33, HW], [0.25, HW * 0.95],
   ].map((p) => new THREE.Vector2(p[0], p[1]));
-  const tyre = new THREE.LatheGeometry(prof, 32).rotateZ(-PI / 2);
+  const tyre = new THREE.LatheGeometry(prof, 20).rotateZ(-PI / 2);
   // Rubber ribs, tread cuts and a fine sidewall stripe follow the lathe UVs.
   const rubber = makeCanvas(512, 128), tread = rubber.getContext('2d');
   tread.fillStyle = '#252637';
@@ -547,8 +548,8 @@ function shared() {
   rubberMap.colorSpace = THREE.SRGBColorSpace;
   const rim = new THREE.CylinderGeometry(0.27, 0.27, HW * 1.7, 24).rotateZ(-PI / 2);
   const hub = mergeGeometries([
-    new THREE.CylinderGeometry(0.102, 0.118, 0.05, 20).rotateZ(-PI / 2).translate(0.16, 0, 0),
-    new THREE.TorusGeometry(0.249, 0.019, 6, 32).rotateY(PI / 2).translate(0.165, 0, 0),
+    new THREE.CylinderGeometry(0.102, 0.118, 0.05, 12).rotateZ(-PI / 2).translate(0.16, 0, 0),
+    new THREE.TorusGeometry(0.249, 0.019, 4, 20).rotateY(PI / 2).translate(0.165, 0, 0),
   ]);
   const spoke = new THREE.BoxGeometry(0.028, 0.19, 0.048).translate(0.165, 0.15, 0);
   const bolts = [new THREE.CylinderGeometry(0.05, 0.06, 0.03, 10).rotateZ(-PI / 2).translate(0.19, 0, 0)];
@@ -604,7 +605,7 @@ function shared() {
     alloy: new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.75, roughness: 0.26 }),
     trim: new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.45, roughness: 0.29 }),
     chromeMat: new THREE.MeshStandardMaterial({ color: 0xdfe3ea, roughness: 0.18, metalness: 1 }),
-    glassMat: new THREE.MeshPhysicalMaterial({ map: glassMap, roughness: 0.18, metalness: 0.27, clearcoat: 1, clearcoatRoughness: 0.03, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    glassMat: new THREE.MeshStandardMaterial({ map: glassMap, roughness: 0.12, metalness: 0.31, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     darkMat: new THREE.MeshStandardMaterial({ color: 0x1b1c22, roughness: 0.55, metalness: 0.3 }),
     headMat: new THREE.MeshStandardMaterial({ color: 0xfff3cf, emissive: 0xffe2a0, emissiveIntensity: 0.75, roughness: 0.15 }),
   };
@@ -642,8 +643,24 @@ function rainbowTexture(loft) {
   return t;
 }
 
+// Project the bonnet stripes onto the car's width. Interpolating arc length
+// across a rounded, tapering nose makes their edges zigzag at each triangle.
+// Keep the sides, mud and Rainbow's wrapping bands in the original UVs.
+const hasStripes = spec => spec.livery === 'single' || spec.livery === 'twin';
+const stripeV = x => 0.5 - 0.2 * x;
+function stripedBody(geometry) {
+  const body = geometry.clone();
+  const { position, uv } = body.attributes;
+  // The upper half of the shell wraps from v = 0.25 to 0.75. Leave
+  // the seam on each side and a narrow margin around the projected paint.
+  for (let i = 0; i < uv.count; i++) {
+    if (Math.abs(uv.getY(i) - 0.5) < 0.24) uv.setY(i, stripeV(position.getX(i)));
+  }
+  return body;
+}
+
 function liveryTexture(spec, BODY) {
-  const W = 1024, H = 1024;
+  const W = hasStripes(spec) ? 256 : 1024, H = 1024;
   const c = makeCanvas(W, H), g = c.getContext('2d');
   const yOf = (phi) => (1 - BODY.arcFrac(phi)) * H;
   const band = (pA, pB, color) => {
@@ -687,32 +704,20 @@ function liveryTexture(spec, BODY) {
   // sill stripe
   band(0.74, 0.86, spec.accent);
   band(TAU - 0.86, TAU - 0.74, spec.accent);
-  // racing stripes over the top: each edge follows a line of constant x along
-  // the body, so the stripes stay the same width from tail to nose
-  const st = {};
-  const vAt = (u, x) => {
-    BODY.station(u, st);
-    const f = Math.abs(x) / st.w;
-    if (f >= 0.98) return null;
-    const th = Math.acos(Math.pow(f, st.n / 2));
-    return BODY.arcFrac(x >= 0 ? th + Math.PI / 2 : (3 * Math.PI) / 2 - th);
-  };
+  // Use a straight band wherever the bonnet is wide enough for it.
   const stripe = (xa, xb, color) => {
-    const top = [], bot = [];
+    const halfWidth = Math.max(Math.abs(xa), Math.abs(xb));
+    const st = {};
+    let start = 1, end = 0;
     for (let i = 0; i <= 96; i++) {
       const u = 0.012 + (i / 96) * 0.976;
-      const va = vAt(u, xa), vb = vAt(u, xb);
-      if (va === null || vb === null) continue;
-      top.push([u * W, (1 - va) * H]);
-      bot.push([u * W, (1 - vb) * H]);
+      if (BODY.station(u, st).w * 0.98 <= halfWidth) continue;
+      start = Math.min(start, u);
+      end = u;
     }
-    if (top.length < 2) return;
+    if (end <= start) return;
     g.fillStyle = color;
-    g.beginPath();
-    top.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
-    bot.reverse().forEach(([x, y]) => g.lineTo(x, y));
-    g.closePath();
-    g.fill();
+    g.fillRect(start * W, (1 - stripeV(xb)) * H, (end - start) * W, (stripeV(xb) - stripeV(xa)) * H);
   };
   if (spec.livery === 'twin') {
     stripe(0.36, 0.335, spec.accent);
@@ -900,8 +905,7 @@ const _e = new THREE.Euler();
 function fittings(spec, T, lamps) {
   const parts = [];
   const ink = '#182439', silver = '#c5d8e7', accent = spec.accent;
-  const put = (geo, hex) => {
-    const g = geo.index ? geo.toNonIndexed() : geo;
+  const put = (g, hex) => {
     const color = new THREE.Color(hex), n = g.attributes.position.count;
     const rgb = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) color.toArray(rgb, 3 * i);
@@ -915,7 +919,7 @@ function fittings(spec, T, lamps) {
     // A dark gasket and a polished bezel just outside the lens.
     mesh.updateMatrix();
     for (const [r, width, z, color] of [[1.06, 0.15, 0, ink], [1, 0.068, 0.014, silver]]) {
-      put(new THREE.TorusGeometry(r, width, 5, 24).scale(lens.r * w, lens.r * h, lens.r)
+      put(new THREE.TorusGeometry(r, width, 4, 16).scale(lens.r * w, lens.r * h, lens.r)
         .translate(0, 0, z).applyMatrix4(mesh.matrix), color);
     }
   }
@@ -973,7 +977,7 @@ function fittings(spec, T, lamps) {
 }
 
 // The sun sees this layer in addition to the ordinary scene. A 120 m
-// shadow map has 6 cm texels, far coarser than the paint and glass.
+// shadow map has 8 cm texels, far coarser than the paint and glass.
 export const CAR_SHADOW = 1;
 const depthOnly = new THREE.MeshBasicMaterial();
 
@@ -996,8 +1000,8 @@ export class Car {
     // angular bodies get flat panels and a brushed-steel sheen
     const finish = T.flat ? { flatShading: true, metalness: 0.55, roughness: 0.32 } : {};
     const paint = (opts) =>
-      new THREE.MeshPhysicalMaterial({
-        roughness: 0.31, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.105, ...finish, ...opts,
+      new THREE.MeshStandardMaterial({
+        roughness: 0.22, metalness: 0.18, ...finish, ...opts,
       });
     this.paintMat = paint({ map: liveryTexture(spec, K.body) });
     this.plainMat = paint({ color: spec.color });
@@ -1008,7 +1012,9 @@ export class Car {
       parent.add(m);
       return m;
     };
-    const bodyMesh = add(K.bodyGeo, this.paintMat);
+    const striped = hasStripes(spec);
+    if (striped) K.striped ??= stripedBody(K.bodyGeo);
+    const bodyMesh = add(striped ? K.striped : K.bodyGeo, this.paintMat);
     const cabinMesh = add(K.cabinGeo, cabinMat);
     // mud from the mud pits: fades in on a splat, wears off as you drive
     this.mudMat = new THREE.MeshStandardMaterial({
@@ -1019,13 +1025,14 @@ export class Car {
     this.mudMesh.visible = false;
 
     // --- face
-    this.eyeCanvas = makeCanvas(512, 288);
+    this.eyeCanvas = makeCanvas(256, 144);
     this.eyeTex = new THREE.CanvasTexture(this.eyeCanvas);
     this.eyeTex.colorSpace = THREE.SRGBColorSpace;
-    this.eyeTex.anisotropy = 8;
-    const windshieldMesh = add(K.windshield, new THREE.MeshPhysicalMaterial({
+    this.eyeTex.generateMipmaps = false;
+    this.eyeTex.minFilter = THREE.LinearFilter;
+    const windshieldMesh = add(K.windshield, new THREE.MeshStandardMaterial({
       map: this.eyeTex, emissive: 0xffffff, emissiveMap: this.eyeTex, emissiveIntensity: 0.14,
-      roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.03,
+      roughness: 0.12,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
     }), this.shell, false);
     this.mouthCanvas = makeCanvas(256, 112);
@@ -1072,7 +1079,7 @@ export class Car {
     const lenses = [];
     const lamps = (L, mat) => {
       if (!L) return;
-      const geo = new THREE.SphereGeometry(L.r, 18, 12).scale(...L.shape);
+      const geo = new THREE.SphereGeometry(L.r, 12, 8).scale(...L.shape);
       if (L.at) {
         // at a point, facing a direction; mirrored to the other side
         const [x, y, z] = L.at;
@@ -1103,11 +1110,11 @@ export class Car {
     const spot = T.spoilers[spec.spoiler];
     if (spec.spoiler === 'wing') {
       const [y, z] = spot;
-      const wing = add(new RoundedBoxGeometry(1.74, 0.07, 0.44, 3, 0.03), this.plainMat);
+      const wing = add(new RoundedBoxGeometry(1.74, 0.07, 0.44, 1, 0.03), this.plainMat);
       wing.position.set(0, y, z);
       wing.rotation.x = -0.14;
       for (const x of [-0.86, 0.86]) {
-        const plate = add(new RoundedBoxGeometry(0.05, 0.3, 0.5, 2, 0.02), S.darkMat);
+        const plate = add(new RoundedBoxGeometry(0.05, 0.3, 0.5, 1, 0.02), S.darkMat);
         plate.position.set(x, y - 0.02, z);
       }
       for (const x of [-0.5, 0.5]) {
@@ -1115,7 +1122,7 @@ export class Car {
         strut.position.set(x, y - 0.19, z + 0.04);
       }
     } else if (spec.spoiler === 'duck') {
-      const lip = add(new RoundedBoxGeometry(1.5, 0.1, 0.34, 3, 0.045), this.plainMat);
+      const lip = add(new RoundedBoxGeometry(1.5, 0.1, 0.34, 1, 0.045), this.plainMat);
       lip.position.set(0, spot[0], spot[1]);
       lip.rotation.x = -0.5;
     } else if (spec.spoiler === 'fin') {
@@ -1145,7 +1152,7 @@ export class Car {
     // round arches, or flat-topped flares made of three straight panels
     const arch = A && (A.kind === 'flat'
       ? new THREE.TorusGeometry(S.R + 0.08, 0.07, 4, 3, PI).rotateY(PI / 2).scale(1.6 * wk, wk, wk)
-      : new THREE.TorusGeometry(S.R + 0.06, 0.055, 10, 26, PI).rotateY(PI / 2).scale(1.5 * wk, wk, wk));
+      : new THREE.TorusGeometry(S.R + 0.06, 0.055, 6, 16, PI).rotateY(PI / 2).scale(1.5 * wk, wk, wk));
     const wx = W.x * sx, wzF = W.zF * sz, wzR = W.zR * sz;
     for (const [x, z, front] of [[wx, wzF, true], [-wx, wzF, true], [wx, wzR, false], [-wx, wzR, false]]) {
       const pivot = new THREE.Group();
@@ -1176,6 +1183,8 @@ export class Car {
       const copies = new THREE.InstancedMesh(part.geometry, part.material, 0);
       copies.castShadow = part.castShadow;
       copies.instanceMatrix = transforms;
+      // In car space this encloses all four tyres, including full lock and a hop.
+      copies.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.5, 0), 2.6);
       this.root.add(copies);
       return copies;
     });
@@ -1224,8 +1233,8 @@ export class Car {
       if (!part.isMesh || !part.castShadow) return;
       part.castShadow = false;
       let g = part.geometry;
-      if (g === kitForCar.bodyGeo) g = kitForCar.body.geometry(24, 28);
-      if (g === kitForCar.cabinGeo) g = kitForCar.cabin.geometry(20, 24);
+      if (part.material === this.paintMat) g = kitForCar.body.geometry(12, 16);
+      if (g === kitForCar.cabinGeo) g = kitForCar.cabin.geometry(10, 16);
       const start = positions.length / 3, p = g.attributes.position;
       for (let i = 0; i < p.count; i++) {
         point.fromBufferAttribute(p, i).applyMatrix4(part.matrixWorld);
@@ -1241,6 +1250,8 @@ export class Car {
     hull.layers.set(CAR_SHADOW);
     hull.castShadow = true;
     this.chassis.add(hull);
+
+    this.drawCockpit = batchPanels(this);
   }
 
   // Sit the car on the track frame, `lateral` metres left of the centre line.
@@ -1355,7 +1366,6 @@ export class Car {
     for (const mesh of this.fitted) {
       mesh.count = n;
       mesh.visible = n > 0;
-      if (n) mesh.computeBoundingSphere();
     }
   }
 
@@ -1432,11 +1442,73 @@ export class Car {
   // can sit where the eyes are, with the hood stretching out in front.
   setCockpit(on) {
     this.cockpit = on;
-    for (const m of this.cabinParts) m.visible = !on;
+    if (this.drawCockpit) this.drawCockpit(on);
+    else for (const m of this.cabinParts) m.visible = !on;
   }
 
   // World position of a point given in the car's own coordinates.
   worldPoint(x, y, z, out) {
     return out.set(x, y, z).applyQuaternion(this.root.quaternion).add(this.root.position);
   }
+}
+
+// Cars keep their own four-wheel transforms for steering and the pit crew.
+// Submit the fitted wheels together across the field. Only the spoke shapes
+// need separate groups. Each hub keeps its car's colour.
+export function batchWheels(cars) {
+  const group = new THREE.Group(), shapes = new Map();
+  const copies = (geometry, material) => {
+    const mesh = new THREE.InstancedMesh(geometry, material, cars.length * 4);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false; // select whole cars below before uploading
+    group.add(mesh);
+    return mesh;
+  };
+  const parts = cars.map(car => car.fitted.map(source => {
+    source.removeFromParent();
+    const { geometry, material } = source;
+    if (!shapes.has(geometry)) {
+      const hub = material === car.rimMat;
+      const mesh = copies(geometry, hub ? material.clone() : material);
+      if (hub) {
+        mesh.material.color.set(0xffffff);
+        mesh.setColorAt(0, material.color);
+      }
+      shapes.set(geometry, mesh);
+    }
+    return shapes.get(geometry);
+  }));
+  // An off-camera wheel can still shade the road. Keep all its transforms
+  // in a separate shadow draw. The bevel is smaller than a shadow texel.
+  const tyre = new THREE.CylinderGeometry(0.41, 0.41, 0.34, 12).rotateZ(-PI / 2);
+  const shadow = copies(tyre, depthOnly);
+  shadow.layers.set(CAR_SHADOW);
+  shadow.castShadow = true;
+  const bounds = new THREE.Sphere(), matrix = new THREE.Matrix4();
+  function update(frustum) {
+    for (const mesh of group.children) mesh.count = 0;
+    for (let k = 0; k < cars.length; k++) {
+      const car = cars[k], fitted = car.fitted[0];
+      if (!car.root.visible || !fitted.count) continue;
+      car.root.updateWorldMatrix(true, false);
+      const visible = frustum.intersectsSphere(bounds.copy(fitted.boundingSphere).applyMatrix4(car.root.matrixWorld));
+      for (let i = 0; i < fitted.count; i++) {
+        fitted.getMatrixAt(i, matrix);
+        matrix.premultiply(car.root.matrixWorld);
+        shadow.setMatrixAt(shadow.count++, matrix);
+        if (!visible) continue;
+        for (const mesh of parts[k]) {
+          if (mesh.instanceColor) mesh.setColorAt(mesh.count, car.rimMat.color);
+          mesh.setMatrixAt(mesh.count++, matrix);
+        }
+      }
+    }
+    for (const mesh of group.children) {
+      mesh.visible = mesh.count > 0;
+      if (!mesh.visible) continue;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  }
+  return { group, update };
 }

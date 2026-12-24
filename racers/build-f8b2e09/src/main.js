@@ -1,18 +1,15 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { Track, laneOffset, buildCourse } from './track.js';
 import { TRACKS, THEMES, trackById } from './tracks.js';
-import { bakeLighting, lightScenery, prepareShadows } from './lighting.js';
-import { sceneBuffer } from './render-target.js';
+import { bakeLighting, lightScenery, prepareShadows, releaseLighting } from './lighting.js';
+import { bindTrack, themeSamples, warmScene } from './warmup.js';
 import { Minimap } from './minimap.js';
 import { buildSky, buildWorld } from './world.js';
 import { FoamWall, PitBox, GoldRing, FallingBranch, PIT_LAT, PAVING } from './props.js';
 import { LANE_FROM, LANE_TO, BOX_GAP, PitLane } from './pitlane.js';
 import { ROAD_HALF, LAT_MAX } from './course.js';
-import { Car, CAR_SPECS, CAR_SHADOW, RAINBOW } from './car.js';
-import { Race, PLAYER_VMAX, BOOST_V, START_S, MUD_SLIP_TIME } from './race.js';
+import { Car, CAR_SPECS, CAR_SHADOW, RAINBOW, batchWheels } from './car.js';
+import { Race, PLAYER_VMAX, BOOST_V, START_S, MUD_SLIP_TIME, lapStatus } from './race.js';
 import { AudioSys, musicLevel } from './audio.js';
 import { Announcer } from './announcer.js';
 import { Commentator, allLines, linesFor, cupWinLines } from './commentary.js';
@@ -31,7 +28,7 @@ const saveOptions = () => { try { localStorage.setItem('vroom.options', JSON.str
 
 // ------------------------------------------------------------------ renderer
 const canvas = $('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.NeutralToneMapping; // keeps the candy paint colours rich
@@ -43,97 +40,19 @@ let dpr = Math.min(window.devicePixelRatio || 1, isTouch ? 1.5 : 2);
 const scene = new THREE.Scene();
 scene.matrixAutoUpdate = false; // the world origin never moves
 const camera = new THREE.PerspectiveCamera(60, 1, 0.4, 14000);
+const frustum = new THREE.Frustum(), viewProjection = new THREE.Matrix4();
 
-// Keep the antialiased scene at native resolution. Only glow passes through
-// the small ping-pong buffers. The final pass reads the original scene directly.
-const sceneTarget = sceneBuffer(renderer.getContext?.());
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false }));
-const scenePass = new RenderPass(scene, camera);
-scenePass.render = (r, write) => RenderPass.prototype.render.call(scenePass, r, write, sceneTarget);
-composer.addPass(scenePass);
-
-const vertexShader = /* glsl */ `
-  varying vec2 vUv;
-  void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }
-`;
-const sampleScene = /* glsl */ `
-  uniform sampler2D uScene;
-  varying vec2 vUv;
-  // The physical sun is thousands of times brighter than the paint.
-  vec3 sceneAt(vec2 p) { return min(texture2D(uScene, p).rgb, vec3(2.4)); }
-`;
-const bloom = new ShaderPass({
-  uniforms: { uScene: { value: null }, uOffset: { value: new THREE.Vector2() } },
-  vertexShader,
-  fragmentShader: sampleScene + /* glsl */ `
-    uniform vec2 uOffset;
-    vec3 bright(vec2 p) {
-      vec3 c = sceneAt(p);
-      return c * smoothstep(1.35, 1.55, dot(c, vec3(0.2126, 0.7152, 0.0722)));
-    }
-    void main() {
-      vec2 a = uOffset, b = vec2(a.x, -a.y);
-      gl_FragColor = vec4(0.25 * (bright(vUv+a) + bright(vUv-a) + bright(vUv+b) + bright(vUv-b)), 1.);
-    }
-  `,
-});
-bloom.uniforms.uScene.value = sceneTarget.texture;
-composer.addPass(bloom);
-// Separable blur with paired taps via bilinear filtering.
-const blur = ['x', 'y'].map(() => new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uStep: { value: new THREE.Vector2() } },
-  vertexShader,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform vec2 uStep;
-    varying vec2 vUv;
-    void main() {
-      vec2 a = 1.38 * uStep, b = 3.23 * uStep;
-      gl_FragColor = 0.228 * texture2D(tDiffuse, vUv)
-        + 0.316 * (texture2D(tDiffuse, vUv+a) + texture2D(tDiffuse, vUv-a))
-        + 0.070 * (texture2D(tDiffuse, vUv+b) + texture2D(tDiffuse, vUv-b));
-    }
-  `,
-}));
-for (const pass of blur) composer.addPass(pass);
-
-const grade = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uScene: { value: null }, uSpeed: { value: 0 }, uVignette: { value: 1 } },
-  vertexShader,
-  fragmentShader: sampleScene + /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform float uSpeed, uVignette;
-    void main() {
-      vec2 p = vUv - 0.5;
-      float r = length(p);
-      vec3 c = sceneAt(vUv);
-      if (uSpeed > 0.01 && r > 0.2) {
-        vec2 dir = p * uSpeed * 0.038 * smoothstep(0.2, 0.6, r);
-        for (int i = 1; i < 6; i++) c += sceneAt(vUv - dir * (float(i) / 5.0));
-        c /= 6.0;
-      }
-      c += texture2D(tDiffuse, vUv).rgb * 0.27;
-      c *= mix(1.0, 0.5, smoothstep(0.3, 0.95, r * 1.25) * uVignette);
-      gl_FragColor = vec4(c, 1.0);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }`,
-});
-grade.uniforms.uScene.value = sceneTarget.texture;
-composer.addPass(grade);
+// Render directly into the browser's multisampled drawing buffer. Tone mapping
+// and sRGB conversion happen in the materials. Keep the console benchmark API.
+const composer = { render: () => renderer.render(scene, camera) };
+const bloom = { enabled: false };
+const grade = { uniforms: { uSpeed: { value: 0 } } };
+const vignette = $('vignette');
 
 function resize() {
   const w = Math.max(2, window.innerWidth), h = Math.max(2, window.innerHeight);
   renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, false);
-  const width = Math.floor(w * dpr), height = Math.floor(h * dpr);
-  const bw = Math.ceil(width / 4), bh = Math.ceil(height / 4);
-  composer.setPixelRatio(1);
-  composer.setSize(bw, bh);
-  sceneTarget.setSize(width, height);
-  bloom.uniforms.uOffset.value.set(1 / width, 1 / height);
-  blur[0].uniforms.uStep.value.set(1 / bw, 0);
-  blur[1].uniforms.uStep.value.set(0, 1 / bh);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -142,39 +61,54 @@ resize();
 
 // ------------------------------------------------------------------ world
 const sky = buildSky(scene, renderer);
+// Three replaces its GL caches on restoration. Release their dispose listeners
+// while the old context is still lost. Otherwise the next track switch tries
+// to delete that context's vertex arrays, textures and framebuffers in the new
+// one. The CPU scene, wheel state and animation clocks stay in place.
+canvas.addEventListener('webglcontextlost', () => {
+  disposeTree(scene);
+  disposeTree(samples);
+  if (!G.ceremony) disposeTree(podium.group);
+  level.pitBox?.disposeSigns();
+  level.lighting.dispose();
+  sky.releaseBuffers();
+  releaseLighting();
+});
 canvas.addEventListener('webglcontextrestored', () => {
   sky.refreshReflections();
-  if (level) bakeLighting(renderer, scene, level.lighting);
+  if (level) {
+    bakeLighting(renderer, scene, level.lighting);
+    prewarmScene();
+  }
 });
 const aniso = renderer.capabilities.getMaxAnisotropy();
 // Everything that belongs to the chosen track. Swapped out whole on the pick screen.
 let level = null, track = null, world = null, course = null, minimap = null;
 
 function disposeTree(root) {
+  const resources = new Set();
   root.traverse((o) => {
-    if (o.geometry) o.geometry.dispose();
+    if (o.geometry) resources.add(o.geometry);
     const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
     for (const m of mats) {
-      for (const k of ['map', 'emissiveMap', 'alphaMap', 'normalMap', 'roughnessMap']) if (m[k]) m[k].dispose();
-      m.dispose();
+      for (const k of ['map', 'emissiveMap', 'alphaMap', 'normalMap', 'roughnessMap']) if (m[k]) resources.add(m[k]);
+      resources.add(m);
     }
     if (o.isInstancedMesh) o.dispose();
   });
+  for (const item of resources) item.dispose();
 }
 
 function loadLevel(id) {
   const def = trackById(id);
-  if (level) {
-    if (level.pitBox) level.pitBox.dispose();
-    level.lighting.dispose();
-    scene.remove(level.group);
-    disposeTree(level.group);
-  }
+  const previous = level;
   const group = new THREE.Group();
+  group.name = 'track';
   const t = new Track(def.points);
   const theme = THEMES[def.theme];
   group.add(t.buildMeshes(aniso, theme));
   const pitBox = def.course.pit ? new PitBox(t, def.course.pit, N) : null;
+  pitBox?.batch.reserve(cars.flatMap(car => car.wheels));
   const branches = (def.course.branches || []).map((b) => new FallingBranch(t, b));
   // keep cacti, trees and rocks out of the pit garage and hero branch trees
   const keepOut = [];
@@ -194,23 +128,39 @@ function loadLevel(id) {
     const p = b.treePos(new THREE.Vector3());
     keepOut.push({ x: p.x, z: p.z, r: 10 });
   }
-  const w = buildWorld(group, t, theme, { keepOut, lane });
+  const w = buildWorld(group, t, theme, { keepOut, lane, pitS: def.course.pit?.s ?? null });
+  w.batchFixtures();
   sky.setTheme(theme);
   sky.update(t.pts[0]);
   const lighting = bakeLighting(renderer, scene);
-  lightScenery(group, lighting.texture);
   const c = buildCourse(t, def.course, aniso);
   group.add(c.group);
   const walls = def.course.walls.map((wl) => new FoamWall(t, wl));
   for (const x of walls) group.add(x.group);
   for (const b of branches) group.add(b.group);
-  if (pitBox) group.add(pitBox.group);
+  // Crew pieces must keep their original materials for dynamic batching.
+  lightScenery(group, lighting.texture);
+  if (pitBox) {
+    // Tinted batches own their materials. Leave the original kit and wheels
+    // untouched so that the crew can still pick up and replace each wheel.
+    for (const { mesh, tint } of pitBox.batch.kinds.values()) {
+      if (tint) lightScenery(mesh, lighting.texture);
+    }
+    group.add(pitBox.group);
+  }
   const ring = def.course.ring ? new GoldRing(t, def.course.ring) : null;
   if (ring) group.add(ring.group);
   const snow = theme.snow ? new Snowfall() : null;
   if (snow) group.add(snow.mesh);
   prepareShadows(group);
   scene.add(group);
+  if (previous) {
+    bindTrack(renderer, group, camera, scene);
+    previous.pitBox?.dispose();
+    previous.lighting.dispose();
+    scene.remove(previous.group);
+    disposeTree(previous.group);
+  }
   level = { def, lighting, group, walls, branches, pitBox, ring, snow };
   track = t; world = w; course = c;
   if (minimap) minimap.setTrack(t, def.course);
@@ -225,6 +175,8 @@ for (const car of cars) {
   car.bakeShadow();
   scene.add(car.root);
 }
+const wheels = batchWheels(cars);
+scene.add(wheels.group);
 const dust = new Particles(900);
 const sparks = new Particles(260, true);
 const confetti = new Confetti();
@@ -505,7 +457,7 @@ const ui = {
   select: $('select'), hud: $('hud'), count: $('count'), touch: $('touch'), finish: $('finish'), cupScreen: $('cupScreen'),
   board: $('board'), finPts: $('finPts'), cupChip: $('cupChip'), again: $('again'),
   carName: $('carName'), placeNum: $('placeNum'), placeSuf: $('placeSuf'), place: $('place'),
-  lapNum: $('lapNum'), speedFill: $('speedFill'), speedNum: $('speedNum'), hint: $('hint'), banner: $('banner'),
+  lap: $('lap'), lapNum: $('lapNum'), lapTotal: $('lapTotal'), speedFill: $('speedFill'), speedNum: $('speedNum'), hint: $('hint'), banner: $('banner'),
   finPlace: $('finPlace'), finMedal: $('finMedal'), fade: $('fade'), speedo: $('speedo'),
 };
 const show = (el, on) => el.classList.toggle('hidden', !on);
@@ -722,7 +674,7 @@ function startGrid(glide = G.state === 'select') {
     trackLength: track.length, laps: G.laps, pitLap: G.laps >= 3 ? 2 : 0, playerIndex: G.sel, count: N,
     seed: (Math.random() * 1e9) | 0, course: level.def.course,
   });
-  $('lapTotal').textContent = G.laps;
+  syncLap(1, G.race.laps, false);
   announcer.stop();
   const cup = G.cup ? { race: G.cup.raceNo, races: G.cup.races } : null;
   G.com = new Commentator({ names: CAR_SPECS.map((c) => c.name), playerIndex: G.sel, laps: G.laps, trackName: level.def.name, cup });
@@ -756,7 +708,7 @@ function startGrid(glide = G.state === 'select') {
   show(ui.select, false); show(ui.hud, false); show(ui.finish, false); show(ui.touch, false); show(ui.count, false); show(ui.cupScreen, false);
   endCeremony();
   ui.hint.classList.remove('on');
-  ui.banner.classList.remove('show');
+  bannerAnimation?.cancel();
   world.setLights('off');
   // From the pick screen the camera glides over; after a race it is somewhere
   // far round the track, so cut straight to the grid instead.
@@ -765,18 +717,28 @@ function startGrid(glide = G.state === 'select') {
   G.swooped = false;
 }
 
+function syncLap(lap, total, pop = false) {
+  const st = lapStatus(lap, total);
+  G.lapShown = st.current;
+  ui.lapNum.textContent = String(st.current);
+  ui.lapTotal.textContent = String(st.total);
+  ui.lap.classList.toggle('final', st.isFinal && st.total > 1);
+  if (pop) bounce(ui.lap, 'scale(1.32) rotate(4deg)', 420);
+}
+
 function go() {
   G.race.start();
   G.state = 'race';
   G.t = 0;
   show(ui.hud, true);
-  ui.lapNum.textContent = '1';
+  syncLap(1, G.race.laps, false);
   audio.cheer(2.6, 0.3);
   audio.startMusic();
 }
 
 function finishRace() {
   const place = G.race.player.place;
+  syncLap(G.race.lapOf(G.race.player), G.race.laps, false);
   abortPit();
   G.state = 'finish';
   G.t = 0;
@@ -931,10 +893,8 @@ function startCeremony() {
   G.com = null;
   G.fireworkAt = Ceremony.T_LAND + 0.3;
   announcer.stop();
-  G.ceremony = new Ceremony({
-    track, s: START_S, order, winner: { name: spec.name, color: spec.color },
-    colors: CAR_SPECS.map((c) => c.color), env: scene.environment,
-  });
+  podium.reset(track, START_S, order, spec);
+  G.ceremony = podium;
   G.ceremony.champ = champ;
   scene.add(G.ceremony.group);
   G.mud.fill(0);
@@ -962,7 +922,6 @@ function startCeremony() {
 function endCeremony() {
   if (!G.ceremony) return;
   scene.remove(G.ceremony.group);
-  disposeTree(G.ceremony.group);
   G.ceremony = null;
 }
 function updateCeremony(dt) {
@@ -1033,7 +992,7 @@ function fadeThen(fn) {
   setTimeout(() => {
     fn();
     requestAnimationFrame(() => ui.fade.classList.remove('on'));
-  }, 380);
+  }, 220);
 }
 
 // ------------------------------------------------------------------ input
@@ -1164,11 +1123,7 @@ function syncBank(pop = false) {
   const b = $('btnBoost');
   $('bankNum').textContent = n;
   b.classList.toggle('empty', n === 0);
-  if (pop) {
-    b.classList.remove('pop');
-    void b.offsetWidth;
-    b.classList.add('pop');
-  }
+  if (pop) bounce(b, 'scale(1.6) rotate(-10deg)', 500);
 }
 
 const tap = (id, fn) => onTap($(id), fn);
@@ -1230,11 +1185,22 @@ canvas.addEventListener('pointerdown', (e) => {
   else if (best === G.sel) cars[best].hop();
 });
 
+// Restart HUD animations without asking the browser to flush layout on GO.
+function bounce(el, from, duration) {
+  el.animate?.({ transform: [from, 'scale(1) rotate(0)'] }, { duration, easing: 'cubic-bezier(.2, 1.7, .4, 1)' });
+}
+
+let bannerAnimation;
 function banner(text) {
   ui.banner.textContent = text;
-  ui.banner.classList.remove('show');
-  void ui.banner.offsetWidth;
-  ui.banner.classList.add('show');
+  bannerAnimation?.cancel();
+  bannerAnimation = ui.banner.animate?.([
+    { opacity: 0, transform: 'translate(-50%, -50%) scale(.4) rotate(-6deg)' },
+    { offset: 0.15, opacity: 1, transform: 'translate(-50%, -50%) scale(1.1) rotate(-3deg)' },
+    { offset: 0.25, transform: 'translate(-50%, -50%) scale(1) rotate(-3deg)' },
+    { offset: 0.8, opacity: 1 },
+    { opacity: 0, transform: 'translate(-50%, -60%) scale(1) rotate(-3deg)' },
+  ], { duration: 1800, easing: 'ease', fill: 'both' });
 }
 
 // Boosts, jumps, landings and bumps reported by the race rules.
@@ -1422,6 +1388,8 @@ function updateGrid() {
     G.countStep = step;
     if (step < 3) {
       ui.count.innerHTML = `<span>${3 - step}</span>`;
+      // Paint the track and all seven dots on 2, before GO has to show them.
+      if (step === 1) minimap.draw(G.race, G.sel);
       show(ui.count, true);
       world.setLights([1, 3, 5][step]);
       audio.countBeep(false);
@@ -1661,15 +1629,12 @@ function updateHud(dt) {
     G.placeShown = place;
     ui.placeNum.textContent = place;
     ui.placeSuf.textContent = ordinalSuffix(place);
-    ui.place.classList.remove('pop');
-    void ui.place.offsetWidth;
-    ui.place.classList.add('pop');
+    bounce(ui.place, 'scale(1.7) rotate(-8deg)', 450);
   }
   const lap = race.lapOf(p);
   if (lap !== G.lapShown) {
-    G.lapShown = lap;
-    ui.lapNum.textContent = lap;
-    if (lap === G.laps) {
+    syncLap(lap, race.laps, true);
+    if (lap === race.laps) {
       banner('FINAL LAP!');
       audio.blip();
       audio.cheer(2.2, 0.3);
@@ -1680,7 +1645,7 @@ function updateHud(dt) {
   }
   minimap.draw(race, G.sel, null);
   const v = shownV();
-  ui.speedFill.style.width = `${clamp(v / PLAYER_VMAX, 0, 1) * 100}%`;
+  ui.speedFill.style.transform = `scaleX(${clamp(v / PLAYER_VMAX, 0, 1).toFixed(3)})`;
   // the number changes a few times a second, not sixty: only then is the page touched
   const mph = Math.round(v * 2.23694);
   if (mph !== G.mphShown) ui.speedNum.textContent = G.mphShown = mph;
@@ -1779,9 +1744,12 @@ function update(dt) {
   // look back through it, the banner and the lights across the title and the
   // cup as it flies down. So the gantry is put away for the prize-giving.
   world.gantry.visible = G.state !== 'cup';
-  world.update(dt, G.time, excite, camera.position);
+  frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  wheels.update(frustum);
+  world.update(dt, G.time, excite, camera.position, frustum);
   const sp = G.state === 'race' ? Math.pow(clamp(shownV() / PLAYER_VMAX, 0, 1), 2.2) : 0;
   grade.uniforms.uSpeed.value = damp(grade.uniforms.uSpeed.value, sp, 6, dt);
+  vignette.classList.toggle('boost', G.state === 'race' && G.race.player.boostT > 0 && !G.pit);
 }
 
 // keep it smooth on slower machines by trading sharpness (see governor.js)
@@ -1807,10 +1775,21 @@ function frame(now) {
 
 // ------------------------------------------------------------------ boot
 loadLevel(G.trackId);
+const podium = new Ceremony({
+  track, s: START_S, order: CAR_SPECS.map((_, i) => i), colors: CAR_SPECS.map(c => c.color),
+});
+
+const samples = themeSamples();
+function prewarmScene() {
+  const extras = G.ceremony ? [samples] : [samples, podium.group];
+  warmScene(renderer, scene, camera, ...extras);
+}
+
 showSelect();
 update(1 / 60);
 cam.pos.copy(want.pos); cam.look.copy(want.look); cam.fov = want.fov;
-composer.render(0.016); // compile shaders before the curtain lifts
+prewarmScene();
+composer.render(0.016);
 requestAnimationFrame((t) => {
   last = t;
   frame(t);

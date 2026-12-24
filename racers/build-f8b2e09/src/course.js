@@ -42,9 +42,10 @@ export const mudAt = (s, where) => ({ s, len: MUD_LEN, lat: MUD_SPAN[where][0], 
 // through it without slowing down.
 export const WALL_T = 0.7; // thickness along the road
 
-// The pit box sits beside the main straight, on the right. In the 3-lap race
-// the player stops there on lap 2 for new wheels; the race waits for them.
-export const PIT_S = 135;
+// The pit box sits beside a straight or gentle stretch around the midpoint of
+// the track, on the right. In the 3-lap race every car stops there midway
+// through lap 2 for new wheels.
+export const PIT_S = 990;
 
 // Falling tree branch on the snow track: drops from a roadside pine across one
 // half of the road as the player approaches. Driving over it acts like a speed
@@ -69,14 +70,14 @@ export function makeCourse({ pads = [], ramp = null, walls = [], mud = [], pit =
 // the pads takes steering; the trio before the ramp makes a long jump longer.
 export const RAMP = rampAt(1560);
 export const BOOST_PADS = padsFrom([
-  [225, 1], [450, 5], [645, 0], [855, 6], [1050, 2], [1260, 5],
+  [225, 1], [450, 5], [585, 0], [790, 6], [1095, 2], [1260, 5],
   [1520, 2], [1520, 3], [1520, 4], [1770, 0], [1980, 6], [2220, 1], [2415, 5],
 ]);
 export const COURSE = makeCourse({
   pads: BOOST_PADS,
   ramp: RAMP,
   walls: [{ s: 1875 }],
-  mud: [mudAt(555, 'right'), mudAt(1140, 'left'), mudAt(2095, 'middle')],
+  mud: [mudAt(555, 'right'), mudAt(1340, 'left'), mudAt(2095, 'middle')],
   pit: { s: PIT_S },
 });
 

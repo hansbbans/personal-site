@@ -35,7 +35,6 @@ function kindKey(o, tint) {
   return [o.geometry.uuid, m.roughness, m.metalness, m.emissive.getHexString(), m.emissiveIntensity, m.side, m.flatShading,
     m.polygonOffset, m.polygonOffsetFactor, m.polygonOffsetUnits, m.depthWrite, m.envMapIntensity, ...sh].join('|');
 }
-const WHITE = new THREE.Color(1, 1, 1);
 
 const _inv = new THREE.Matrix4(), _m = new THREE.Matrix4();
 
@@ -52,6 +51,20 @@ export class Batch {
     this.roots.push(root);
   }
 
+  // Reserve the real instanced materials while the crews are still hidden.
+  // Both the old and new wheels can be in the crew's hands at the same time.
+  reserve(wheels) {
+    const count = (root, copies) => root.traverse(o => {
+      if (o.isMesh && solid(o.material)) this._kindFor(o).n += copies;
+    });
+    for (const root of this.roots) count(root, 1);
+    for (const wheel of wheels) count(wheel.pivot, 2);
+    for (const k of this.kinds.values()) {
+      if (k.n > k.cap) this._grow(k);
+      k.n = 0;
+    }
+  }
+
   // Once a frame, after the pieces have moved (and before drawing).
   update() {
     const list = this.list;
@@ -65,13 +78,22 @@ export class Batch {
     for (const k of this.kinds.values()) {
       if (k.n > k.cap) this._grow(k);
       k.i = 0;
+      k.repaint = false;
     }
     this.group.updateWorldMatrix(true, false);
     _inv.copy(this.group.matrixWorld).invert();
     for (let j = 0; j < list.length; j += 2) {
       const o = list[j], k = list[j + 1];
       k.mesh.setMatrixAt(k.i, _m.multiplyMatrices(_inv, o.matrixWorld));
-      k.mesh.setColorAt(k.i, k.tint ? o.material.color : WHITE);
+      // Most kit moves for several seconds without changing its colour.
+      // Match the buffer precision so unchanged paint never triggers an upload.
+      if (k.tint) {
+        const c = o.material.color, a = k.mesh.instanceColor.array, i = k.i * 3;
+        if (a[i] !== Math.fround(c.r) || a[i + 1] !== Math.fround(c.g) || a[i + 2] !== Math.fround(c.b)) {
+          k.mesh.setColorAt(k.i, c);
+          k.repaint = true;
+        }
+      }
       k.i++;
     }
     for (const k of this.kinds.values()) {
@@ -80,7 +102,7 @@ export class Batch {
       mesh.visible = k.n > 0;
       if (!k.n) continue;
       mesh.instanceMatrix.needsUpdate = true;
-      mesh.instanceColor.needsUpdate = true;
+      if (k.repaint) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
     }
   }
@@ -141,7 +163,8 @@ export class Batch {
     mesh.receiveShadow = k.receive;
     mesh.count = 0;
     mesh.visible = false;
-    mesh.setColorAt(0, new THREE.Color(1, 1, 1)); // make the colour buffer now, at full size
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if (k.tint) mesh.setColorAt(0, new THREE.Color()); // reserve the full tint buffer before compilation
     this.group.add(mesh);
     k.mesh = mesh;
     k.cap = cap;
