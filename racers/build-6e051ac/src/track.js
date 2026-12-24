@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeCanvas, mulberry32 } from './util.js';
 
 import { LANE_W, LANE_COUNT, ROAD_HALF, laneOffset, rampHeight, PAD_LEN, PAD_HALF_W } from './course.js';
@@ -90,9 +91,12 @@ export class Track {
       const P = this.pts, n = this.n;
       let gap = Infinity;
       for (let i = 0; i < n; i += 4) {
-        for (let j = i + 150; j < n - 150 + i && j < n; j += 4) gap = Math.min(gap, Math.hypot(P[i].x - P[j].x, P[i].z - P[j].z));
+        for (let j = i + 150; j < n - 150 + i && j < n; j += 4) {
+          const dx = P[i].x - P[j].x, dz = P[i].z - P[j].z;
+          gap = Math.min(gap, dx * dx + dz * dz);
+        }
       }
-      this._gap = gap;
+      this._gap = Math.sqrt(gap);
     }
     return this._gap;
   }
@@ -159,7 +163,7 @@ export class Track {
     const roadTex = roadTexture();
     roadTex.anisotropy = maxAniso;
     const road = new THREE.Mesh(
-      this.strip(ROAD_HALF, -ROAD_HALF, 0, 0, { step: 1.5, vScale: tile(14) }),
+      this.strip(ROAD_HALF, -ROAD_HALF, 0, 0, { step: 3, vScale: tile(14) }),
       new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.72, metalness: 0.0 })
     );
     road.receiveShadow = true;
@@ -169,31 +173,29 @@ export class Track {
     const curbTex = curbTexture();
     curbTex.anisotropy = maxAniso;
     const curbMat = new THREE.MeshStandardMaterial({ map: curbTex, roughness: 0.6 });
+    const ribbons = (material, strips, step, repeat) => {
+      const parts = strips.map(([a, b, ya, yb]) => this.strip(a, b, ya, yb, { step, vScale: tile(repeat) }));
+      const mesh = new THREE.Mesh(mergeGeometries(parts), material);
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    };
     const cw = 1.0;
-    for (const [a, b, ya, yb] of [
+    ribbons(curbMat, [
       [ROAD_HALF + cw, ROAD_HALF, 0.03, 0.07],
       [-ROAD_HALF, -ROAD_HALF - cw, 0.07, 0.03],
-    ]) {
-      const m = new THREE.Mesh(this.strip(a, b, ya, yb, { step: 1.5, vScale: tile(4) }), curbMat);
-      m.receiveShadow = true;
-      group.add(m);
-    }
+    ], 3, 4);
 
     // --- sandy shoulders and banks that hide the terrain seam
     const sandTex = sandTexture();
     sandTex.anisotropy = maxAniso;
     const sandMat = new THREE.MeshStandardMaterial({ map: sandTex, color: theme ? theme.shoulder : 0xe2b27a, roughness: 1 });
     const e0 = ROAD_HALF + cw, e1 = ROAD_HALF + 5.5, e2 = ROAD_HALF + 12.5;
-    for (const [a, b, ya, yb] of [
+    ribbons(sandMat, [
       [e1, e0, -0.04, 0.03],
       [e2, e1, -1.8, -0.04],
       [-e0, -e1, 0.03, -0.04],
       [-e1, -e2, -0.04, -1.8],
-    ]) {
-      const m = new THREE.Mesh(this.strip(a, b, ya, yb, { step: 3, vScale: tile(7) }), sandMat);
-      m.receiveShadow = true;
-      group.add(m);
-    }
+    ], 4, 7);
 
     // --- chequered start / finish line
     const fin = new THREE.Mesh(
@@ -225,13 +227,13 @@ export function buildCourse(track, course, maxAniso = 8) {
     map: padTex, emissive: 0xffffff, emissiveMap: padTex, emissiveIntensity: 1.1,
     roughness: 0.4, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
-  for (const pad of course.pads) {
-    const g = track.strip(pad.lat + PAD_HALF_W, pad.lat - PAD_HALF_W, 0.03, 0.03, {
+  if (course.pads.length) {
+    const strips = course.pads.map(pad => track.strip(pad.lat + PAD_HALF_W, pad.lat - PAD_HALF_W, 0.03, 0.03, {
       s0: pad.s, s1: pad.s + PAD_LEN, step: 1, vScale: 2 / PAD_LEN,
-    });
-    const m = new THREE.Mesh(g, padMat);
-    m.receiveShadow = true;
-    group.add(m);
+    }));
+    const pads = new THREE.Mesh(mergeGeometries(strips), padMat);
+    pads.receiveShadow = true;
+    group.add(pads);
   }
 
   // --- ramp: a wedge over the middle lanes with a sheer lip
@@ -286,13 +288,13 @@ export function buildCourse(track, course, maxAniso = 8) {
       map: mudTex, transparent: true, alphaTest: 0.05, roughness: 0.28, metalness: 0.05, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
     });
-    for (const m of course.mud) {
-      const g = track.strip(m.lat + m.halfW, m.lat - m.halfW, 0.035, 0.035, { s0: m.s, s1: m.s + m.len, step: 1, vScale: 1 / m.len });
-      const mesh = new THREE.Mesh(g, mudMat);
-      mesh.receiveShadow = true;
-      mesh.renderOrder = 1;
-      group.add(mesh);
-    }
+    const strips = course.mud.map(m => track.strip(m.lat + m.halfW, m.lat - m.halfW, 0.035, 0.035, {
+      s0: m.s, s1: m.s + m.len, step: 1, vScale: 1 / m.len,
+    }));
+    const mud = new THREE.Mesh(mergeGeometries(strips), mudMat);
+    mud.receiveShadow = true;
+    mud.renderOrder = 1;
+    group.add(mud);
   }
 
   return {
@@ -393,7 +395,11 @@ function rampTexture() {
   return t;
 }
 
+// Thousands of fixed, seeded brush marks. Share the immutable image while
+// each texture keeps its own repeat, anisotropy and disposal lifetime.
+let asphalt, sand;
 function roadTexture() {
+  if (asphalt) return asphalt.clone();
   const W = 512, H = 512;
   const c = makeCanvas(W, H), g = c.getContext('2d');
   g.fillStyle = '#45434a';
@@ -443,7 +449,8 @@ function roadTexture() {
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = THREE.ClampToEdgeWrapping;
   t.wrapT = THREE.RepeatWrapping;
-  return t;
+  asphalt = t;
+  return t.clone();
 }
 
 function curbTexture() {
@@ -466,6 +473,7 @@ function curbTexture() {
 }
 
 export function sandTexture() {
+  if (sand) return sand.clone();
   const S = 256;
   const c = makeCanvas(S, S), g = c.getContext('2d');
   g.fillStyle = '#ffffff';
@@ -485,7 +493,8 @@ export function sandTexture() {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
+  sand = t;
+  return t.clone();
 }
 
 export function checkerTexture(cols, rows, a = '#ffffff', b = '#15151a') {

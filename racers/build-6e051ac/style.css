@@ -13,10 +13,19 @@ html, body {
   touch-action: none; overscroll-behavior: none;
 }
 #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#vignette {
+  position: fixed; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse farthest-corner, transparent 35%, rgba(12, 5, 20, .06) 60%, rgba(12, 5, 20, .23));
+}
+#vignette::after {
+  content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity .18s;
+  background: radial-gradient(ellipse farthest-corner, transparent 51%, rgba(88, 189, 255, .24));
+}
+#vignette.boost::after { opacity: 1; }
 .hidden { display: none !important; }
 button { font-family: inherit; cursor: pointer; border: 0; color: inherit; }
 
-#fade { position: fixed; inset: 0; background: #120c18; opacity: 0; pointer-events: none; transition: opacity .35s ease; z-index: 30; }
+#fade { position: fixed; inset: 0; background: #120c18; opacity: 0; pointer-events: none; transition: opacity .2s ease; z-index: 30; }
 #fade.on { opacity: 1; }
 
 .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; pointer-events: none; z-index: 10; padding: max(18px, env(safe-area-inset-top)) 18px max(18px, env(safe-area-inset-bottom)); }
@@ -116,6 +125,8 @@ button { font-family: inherit; cursor: pointer; border: 0; color: inherit; }
 @keyframes mud { 0% { transform: scale(.2); opacity: 0; } 8% { transform: scale(1.08); opacity: 1; } 14% { transform: scale(1); } 70% { opacity: 1; } 100% { transform: translateY(40px) scaleY(1.15); opacity: 0; } }
 
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 8; }
+/* Keep the hidden map measurable so its first draw uses the real dimensions. */
+#hud.hidden { display: block !important; visibility: hidden; }
 #place {
   position: absolute; left: max(18px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
   font-weight: 900; font-style: italic; font-size: clamp(56px, min(12vw, 20vh), 150px); line-height: 1; color: var(--yellow);
@@ -123,8 +134,6 @@ button { font-family: inherit; cursor: pointer; border: 0; color: inherit; }
   text-shadow: 0 .06em 0 var(--ink), 0 .14em .25em rgba(0,0,0,.4); transform-origin: 0 0;
 }
 #place sup { font-size: .42em; vertical-align: top; position: relative; top: .25em; margin-left: .04em; color: #fff; }
-#place.pop { animation: placepop .45s cubic-bezier(.2, 1.7, .4, 1); }
-@keyframes placepop { 0% { transform: scale(1.7) rotate(-8deg); } 100% { transform: scale(1) rotate(0); } }
 #lap {
   position: absolute; right: max(18px, env(safe-area-inset-right)); top: max(18px, env(safe-area-inset-top));
   font-weight: 900; font-size: clamp(22px, 3.6vw, 44px); letter-spacing: .04em;
@@ -140,7 +149,7 @@ button { font-family: inherit; cursor: pointer; border: 0; color: inherit; }
 #lap i { font-style: normal; opacity: .8; margin: 0 .05em; }
 #speedo { position: absolute; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(44vw, 420px); text-align: center; }
 #speedo .bar { height: clamp(16px, 2.6vh, 26px); border-radius: 999px; background: rgba(20,12,26,.55); border: 4px solid var(--ink); overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,.35); }
-#speedFill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, #2fd05a, #ffd21f 55%, #ff7a1a 80%, #ef3b2d); }
+#speedFill { height: 100%; transform-origin: left center; transform: scaleX(0); border-radius: 999px; background: linear-gradient(90deg, #2fd05a, #ffd21f 55%, #ff7a1a 80%, #ef3b2d); }
 #speedo.boost #speedFill { background: linear-gradient(90deg, #1f6fff, #7fe8ff 60%, #ffffff); box-shadow: 0 0 18px #7fe8ff; }
 #speedo.boost .num { color: #7fe8ff; }
 #speedo .num { margin-top: 2px; font-weight: 900; font-style: italic; font-size: clamp(26px, 4.4vw, 52px); -webkit-text-stroke: clamp(3px, .4vw, 5px) var(--ink); paint-order: stroke fill; text-shadow: 0 3px 0 var(--ink); line-height: 1; }
@@ -157,8 +166,6 @@ button { font-family: inherit; cursor: pointer; border: 0; color: inherit; }
   font-weight: 900; font-style: italic; font-size: clamp(44px, 9vw, 120px); color: #fff;
   -webkit-text-stroke: clamp(4px, .6vw, 8px) var(--ink); paint-order: stroke fill; text-shadow: 0 .06em 0 var(--red), 0 .14em .25em rgba(0,0,0,.4);
 }
-#banner.show { animation: banner 1.8s ease both; }
-@keyframes banner { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.4) rotate(-6deg); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.1) rotate(-3deg); } 25% { transform: translate(-50%, -50%) scale(1) rotate(-3deg); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -60%) scale(1) rotate(-3deg); } }
 
 #count {
   position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 12;
@@ -204,8 +211,6 @@ button { font-family: inherit; cursor: pointer; border: 0; color: inherit; }
 .pedal.boostbtn b { font-size: .8em; line-height: .9; }
 .pedal.boostbtn small { margin-top: .1em; }
 .pedal.boostbtn.empty { opacity: .38; filter: grayscale(.8); box-shadow: 0 8px 0 var(--ink); }
-.pedal.boostbtn.pop { animation: bankpop .5s cubic-bezier(.2, 1.7, .4, 1); }
-@keyframes bankpop { 0% { transform: scale(1.6) rotate(-10deg); } 100% { transform: scale(1) rotate(0); } }
 #hint kbd.gold { background: #ffc62a; color: var(--ink); }
 @media (max-width: 480px) {
   .pedal.boostbtn { right: max(14px, env(safe-area-inset-right)); bottom: calc(max(20px, env(safe-area-inset-bottom)) + 70px + 14px); width: 70px; height: 56px; }
