@@ -18,27 +18,40 @@ const SEATS = ['#2f6fd6', '#e2362b', '#f5b81f', '#27a36f'];
 // above the road) along the lap from s0 to s1. Each profile segment gets its
 // own colour from colorOf(segment, s). Flat-shaded, with u along the lap and
 // v along the profile for textures.
-function sweep(track, out, from, profile, s0, s1, colorOf, { step = 2, caps = false } = {}) {
+function sweep(track, out, from, profile, s0, s1, colorOf, { step = 4, caps = false } = {}) {
   const F = track.constructor.frame();
   const count = Math.max(1, Math.ceil((s1 - s0) / step));
   const rings = [];
   for (let k = 0; k <= count; k++) {
     const s = s0 + ((s1 - s0) * k) / count;
-    const o = out(s);
     track.sample(s, F);
+    const o = out(s, F);
     const ring = profile.map(([d, h]) => new THREE.Vector3(
       F.pos.x + F.side.x * o * (from + d), F.pos.y + h, F.pos.z + F.side.z * o * (from + d)));
     rings.push({ s, ring });
   }
-  const pos = [], col = [], uv = [];
-  const c = new THREE.Color();
+  const ends = caps ? THREE.ShapeUtils.triangulateShape(profile.map(([d, h]) => new THREE.Vector2(d, h)), []) : [];
+  const vertices = 6 * (count * (profile.length - 1) + ends.length);
+  const pos = new Float32Array(vertices * 3), col = new Float32Array(vertices * 3), uv = new Float32Array(vertices * 2);
+  const shades = new Map();
+  const shade = hex => {
+    if (!shades.has(hex)) shades.set(hex, new THREE.Color(hex));
+    return shades.get(hex);
+  };
+  let c, index = 0;
   const vAt = [0];
   for (let j = 1; j < profile.length; j++) vAt.push(vAt[j - 1] + Math.hypot(profile[j][0] - profile[j - 1][0], profile[j][1] - profile[j - 1][1]));
-  const push = (v, u, vv) => { pos.push(v.x, v.y, v.z); col.push(c.r, c.g, c.b); uv.push(u, vv); };
+  const push = (v, u, vv) => {
+    v.toArray(pos, index * 3);
+    c.toArray(col, index * 3);
+    uv[index * 2] = u;
+    uv[index * 2 + 1] = vv;
+    index++;
+  };
   for (let k = 0; k < count; k++) {
     const A = rings[k], B = rings[k + 1];
     for (let j = 0; j < profile.length - 1; j++) {
-      c.set(colorOf(j, A.s));
+      c = shade(colorOf(j, A.s));
       const uA = A.s, uB = B.s;
       push(A.ring[j], uA, vAt[j]); push(B.ring[j], uB, vAt[j]); push(B.ring[j + 1], uB, vAt[j + 1]);
       push(A.ring[j], uA, vAt[j]); push(B.ring[j + 1], uB, vAt[j + 1]); push(A.ring[j + 1], uA, vAt[j + 1]);
@@ -46,16 +59,15 @@ function sweep(track, out, from, profile, s0, s1, colorOf, { step = 2, caps = fa
   }
   if (caps) {
     // close the ends so you can't see inside
-    const tris = THREE.ShapeUtils.triangulateShape(profile.map(([d, h]) => new THREE.Vector2(d, h)), []);
-    c.set(colorOf(0, s0));
+    c = shade(colorOf(0, s0));
     for (const end of [rings[0], rings[count]]) {
-      for (const t of tris) for (const i of t) push(end.ring[i], 0, 0);
+      for (const t of ends) for (const i of t) push(end.ring[i], 0, 0);
     }
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.computeVertexNormals();
   return g;
 }
@@ -73,12 +85,25 @@ function fenceTexture() {
   return t;
 }
 
+export function flagMaterial(clock = { value: 0 }) {
+  const flagMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7, side: THREE.DoubleSide });
+  flagMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uClock = clock;
+    sh.vertexShader = 'uniform float uClock;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      // flap: further from the pole, more wave
+      float w = max(0.0, position.x);
+      transformed.z += sin(uClock * 7.0 - w * 2.2 + instanceMatrix[3][0] * 0.3) * 0.28 * w;`);
+  };
+  flagMat.customProgramCacheKey = () => 'flag';
+  return flagMat;
+}
+
 // outside(s): +1 if the outside of the oval is left of the road at s, else -1.
 // gaps: [[s0, s1], ...] stretches with no stands (the pit garage); they must
 // not cross the start line. wallGaps: the same for the wall and fence (the
 // whole pit lane), else as gaps.
 // Returns { spots } — seat positions for the crowd, in order along the stands.
-export function buildSpeedway(scene, track, { outside, gaps = [], wallGaps = null, rnd }) {
+export function buildSpeedway(scene, track, { outside, gaps = [], wallGaps = null, rnd, spots = [] }) {
   const L = track.length;
   const F = track.constructor.frame();
   // the lap minus some gaps, as [s0, s1] runs (s1 may pass L: it wraps)
@@ -114,7 +139,7 @@ export function buildSpeedway(scene, track, { outside, gaps = [], wallGaps = nul
     const ring = 6 * (nP - 1);
     const sides = Math.floor(position.count / ring) * ring;
     for (let start = 0; start < position.count;) {
-      const end = start < sides ? Math.min(start + 96 * ring, sides) : position.count;
+      const end = start < sides ? Math.min(start + 48 * ring, sides) : position.count;
       const part = new THREE.BufferGeometry(), bounds = new THREE.Box3();
       for (const [name, attr] of Object.entries(all.attributes)) part.setAttribute(name, attr);
       part.setDrawRange(start, end - start);
@@ -159,31 +184,23 @@ export function buildSpeedway(scene, track, { outside, gaps = [], wallGaps = nul
   }
 
   // ------------------------------------------------------------ flags along the top
-  const flagMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7, side: THREE.DoubleSide });
-  const flagUniforms = { uClock: { value: 0 } };
-  flagMat.onBeforeCompile = (sh) => {
-    sh.uniforms.uClock = flagUniforms.uClock;
-    sh.vertexShader = 'uniform float uClock;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-      // flap: further from the pole, more wave
-      float w = max(0.0, position.x);
-      transformed.z += sin(uClock * 7.0 - w * 2.2 + instanceMatrix[3][0] * 0.3) * 0.28 * w;`);
-  };
-  flagMat.customProgramCacheKey = () => 'flag';
+  const clock = { value: 0 };
+  const flagMat = flagMaterial(clock);
   {
     const flagGeo = new THREE.BufferGeometry();
-    flagGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 2.2, -0.55, 0, 0, -1.1, 0, 0, 0, 0, 0, -1.1, 0, 2.2, -0.55, 0], 3));
+    flagGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 2.2, -0.55, 0, 0, -1.1, 0], 3));
     flagGeo.computeVertexNormals();
     flagGeo.translate(0, TOP + 5.6, 0);
     const poleGeo = new THREE.CylinderGeometry(0.06, 0.06, 4.6, 6).translate(0, TOP + 1.3 + 2.3, 0);
     const poleMat = new THREE.MeshStandardMaterial({ color: 0xdedede, metalness: 0.5, roughness: 0.4 });
-    const spots = [];
-    for (const [s0, s1] of runs) for (let s = s0 + 6; s < s1 - 4; s += 16) spots.push(s);
-    const flags = new THREE.InstancedMesh(flagGeo, flagMat, spots.length);
-    const poles = new THREE.InstancedMesh(poleGeo, poleMat, spots.length);
+    const flagsAt = [];
+    for (const [s0, s1] of runs) for (let s = s0 + 6; s < s1 - 4; s += 16) flagsAt.push(s);
+    const flags = new THREE.InstancedMesh(flagGeo, flagMat, flagsAt.length);
+    const poles = new THREE.InstancedMesh(poleGeo, poleMat, flagsAt.length);
     const colors = ['#e2362b', '#ffd21f', '#2f8cff', '#39c24f', '#ff7a1a', '#ffffff', '#8b44e0'];
     const m = new THREE.Matrix4(), c = new THREE.Color(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
     const P = new THREE.Vector3();
-    spots.forEach((s, i) => {
+    flagsAt.forEach((s, i) => {
       track.sample(s, F);
       const d = STAND_D + DEPTH + 0.18;
       P.set(F.pos.x + F.side.x * outside(s) * d, F.pos.y, F.pos.z + F.side.z * outside(s) * d);
@@ -213,31 +230,32 @@ export function buildSpeedway(scene, track, { outside, gaps = [], wallGaps = nul
     const panel = mergeGeometries(lights);
     const mast = new THREE.CylinderGeometry(0.35, 0.6, H, 10).translate(0, H / 2, 0);
     const mount = new THREE.BoxGeometry(7, 3.4, 0.5).translate(0, H + 1, 0);
+    const poles = new THREE.InstancedMesh(mergeGeometries([mast, mount]), steel, towers);
+    const lightsOn = new THREE.InstancedMesh(panel, lamp, towers);
+    const g = new THREE.Object3D();
     for (let k = 0; k < towers; k++) {
       let s = ((k + 0.5) / towers) * L;
       for (const [a, b] of gaps) if (s > a - 20 && s < b + 20) s = b + 20; // behind the stands, not in the pit gap
       const o = outside(s);
       track.sample(s, F);
       const d = STAND_D + DEPTH + 6;
-      const g = new THREE.Group();
       g.position.set(F.pos.x + F.side.x * o * d, F.pos.y - 2, F.pos.z + F.side.z * o * d);
       g.lookAt(F.pos.x, g.position.y, F.pos.z);
-      const pole = new THREE.Mesh(mast, steel);
-      pole.castShadow = true;
-      g.add(pole, new THREE.Mesh(mount, steel), new THREE.Mesh(panel, lamp));
-      scene.add(g);
+      g.updateMatrix();
+      poles.setMatrixAt(k, g.matrix);
+      lightsOn.setMatrixAt(k, g.matrix);
     }
+    scene.add(poles, lightsOn);
   }
 
   // ------------------------------------------------------------ seats for the crowd
   // walk each tier at an even 0.85 m, so the curves don't spread people out
-  const spots = [];
   const P = new THREE.Vector3();
   for (const [s0, s1] of runs) {
     const along = new Float32Array(TIERS).fill(0.85); // a seat right at the start of the run
     for (let s = s0 + 0.6; s < s1 - 0.6; s += 0.25) {
-      const o = outside(s), bend = track.curvatureAt(s) * o;
       track.sample(s, F);
+      const o = outside(s, F), bend = track.curvatureAt(s) * o;
       const yaw = Math.atan2(-F.side.x * o, -F.side.z * o);
       for (let t = 0; t < TIERS; t++) {
         const d = STAND_D + t * RUN + 0.45;
@@ -255,7 +273,7 @@ export function buildSpeedway(scene, track, { outside, gaps = [], wallGaps = nul
   }
   return {
     spots,
-    update(dt) { flagUniforms.uClock.value += dt; },
+    update(dt) { clock.value += dt; },
   };
 }
 

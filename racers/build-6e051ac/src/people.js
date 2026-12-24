@@ -82,31 +82,31 @@ export function runPose(ph, speed = 1) {
 let SHAPES = null;
 function shapes() {
   if (SHAPES) return SHAPES;
-  const cap = (r, len, seg = 10) => new THREE.CapsuleGeometry(r, len, 4, seg);
+  const cap = (r, len, seg = 10) => new THREE.CapsuleGeometry(r, len, 2, seg);
   // limbs hang down from their joint
-  const limb = (r0, r1, len, seg = 10) => new THREE.CylinderGeometry(r0, r1, len, seg, 1).translate(0, -len / 2, 0);
+  const limb = (r0, r1, len, seg = 8) => new THREE.CylinderGeometry(r0, r1, len, seg, 1).translate(0, -len / 2, 0);
   SHAPES = {
-    pelvis: cap(0.118, 0.14, 12).rotateZ(Math.PI / 2).scale(1, 0.92, 0.86),
+    pelvis: cap(0.118, 0.14, 10).rotateZ(Math.PI / 2).scale(1, 0.92, 0.86),
     // chest: wider at the shoulders, flatter front to back
-    torso: new THREE.CylinderGeometry(0.205, 0.162, SPINE - 0.06, 14, 3).scale(1, 1, 0.7).translate(0, (SPINE - 0.06) / 2 + 0.02, 0),
+    torso: new THREE.CylinderGeometry(0.205, 0.162, SPINE - 0.06, 12).scale(1, 1, 0.7).translate(0, (SPINE - 0.06) / 2 + 0.02, 0),
     shoulders: cap(0.092, SHOULDER_X * 2 - 0.02, 10).rotateZ(Math.PI / 2).scale(1, 0.92, 0.84),
-    belt: new THREE.CylinderGeometry(0.168, 0.168, 0.05, 14).scale(1, 1, 0.72),
+    belt: new THREE.CylinderGeometry(0.168, 0.168, 0.05, 12).scale(1, 1, 0.72),
     neck: new THREE.CylinderGeometry(0.052, 0.058, 0.09, 10),
     head: new THREE.SphereGeometry(0.098, 14, 10).scale(0.92, 1.12, 1),
-    helmet: new THREE.SphereGeometry(0.142, 18, 14).scale(0.96, 1.02, 1.1),
+    helmet: new THREE.SphereGeometry(0.142, 16, 10).scale(0.96, 1.02, 1.1),
     // tinted visor: a band round the front, just proud of the shell
-    visor: new THREE.SphereGeometry(0.1445, 16, 6, Math.PI * 0.5 - 1.02, 2.04, Math.PI * 0.36, Math.PI * 0.21).scale(0.96, 1.02, 1.1),
+    visor: new THREE.SphereGeometry(0.1445, 12, 4, Math.PI * 0.5 - 1.02, 2.04, Math.PI * 0.36, Math.PI * 0.21).scale(0.96, 1.02, 1.1),
     // a stripe from the nape over the crown to the top of the visor
-    stripe: new THREE.TorusGeometry(0.1428, 0.015, 5, 20, 2.7).rotateY(Math.PI / 2).scale(0.96, 1.02, 1.1),
+    stripe: new THREE.TorusGeometry(0.1428, 0.015, 4, 14, 2.7).rotateY(Math.PI / 2).scale(0.96, 1.02, 1.1),
     chin: new THREE.BoxGeometry(0.15, 0.035, 0.05),
     upper: limb(0.067, 0.056, UPPER),
     fore: limb(0.055, 0.045, FORE),
-    joint: new THREE.SphereGeometry(0.058, 10, 8),
-    glove: new THREE.SphereGeometry(0.056, 10, 8).scale(0.85, 1.25, 1.05),
-    thigh: limb(0.097, 0.074, THIGH, 12),
-    shin: limb(0.071, 0.054, SHIN, 12),
-    knee: new THREE.SphereGeometry(0.075, 10, 8),
-    kneePad: new THREE.SphereGeometry(0.082, 10, 6, 0, TAU, 0, Math.PI * 0.55).rotateX(Math.PI / 2),
+    joint: new THREE.SphereGeometry(0.058, 8, 5),
+    glove: new THREE.SphereGeometry(0.056, 8, 6).scale(0.85, 1.25, 1.05),
+    thigh: limb(0.097, 0.074, THIGH, 8),
+    shin: limb(0.071, 0.054, SHIN, 8),
+    knee: new THREE.SphereGeometry(0.075, 8, 5),
+    kneePad: new THREE.SphereGeometry(0.082, 8, 4, 0, TAU, 0, Math.PI * 0.55).rotateX(Math.PI / 2),
     boot: new THREE.BoxGeometry(0.112, FOOT_H, 0.27).translate(0, FOOT_H / 2 - 0.005, 0.06),
     sole: new THREE.BoxGeometry(0.118, 0.022, 0.28).translate(0, 0.006, 0.06),
     panel: new THREE.BoxGeometry(0.22, 0.13, 0.012),
@@ -135,11 +135,11 @@ function shapes() {
   ]);
   S.boot = mergeGeometries([
     S.boot, new THREE.SphereGeometry(0.056, 8, 5).scale(1, 0.74, 1.2).translate(0, 0.043, 0.146),
-    new THREE.CylinderGeometry(0.068, 0.062, 0.102, 10).translate(0, 0.113, 0),
+    new THREE.CylinderGeometry(0.068, 0.062, 0.102, 8).translate(0, 0.113, 0),
   ]);
   const vents = [S.chin];
   for (const side of [-1, 1]) {
-    vents.push(new THREE.CylinderGeometry(0.032, 0.032, 0.016, 10).rotateZ(Math.PI / 2).translate(side * 0.138, 0.1, -0.12));
+    vents.push(new THREE.CylinderGeometry(0.032, 0.032, 0.016, 8).rotateZ(Math.PI / 2).translate(side * 0.138, 0.1, -0.12));
     for (let i = 0; i < 3; i++) vents.push(new THREE.BoxGeometry(0.008, 0.021, 0.02)
       .rotateZ(side * 0.28).translate(side * (0.017 + 0.014 * i), 0.037, 0.016));
   }

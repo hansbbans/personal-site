@@ -19,8 +19,10 @@ function tex(canvas, aniso = 8) {
 }
 
 // A brushed-gold plate with the words engraved in it.
-function plaqueTexture(top, bottom, bottomColor) {
-  const W = 1024, H = 512, c = makeCanvas(W, H), g = c.getContext('2d');
+function plaqueTexture(top, bottom, bottomColor, texture = tex(makeCanvas(512, 256))) {
+  const W = 1024, H = 512, g = texture.image.getContext('2d');
+  g.setTransform(0.5, 0, 0, 0.5, 0, 0);
+  g.clearRect(0, 0, W, H);
   const grad = g.createLinearGradient(0, 0, 0, H);
   grad.addColorStop(0, '#fff2b0');
   grad.addColorStop(0.35, '#ffcf4a');
@@ -50,7 +52,8 @@ function plaqueTexture(top, bottom, bottomColor) {
     g.font = `900 120px ${FONT}`;
     write(bottom, H * 0.74, 120, bottomColor || '#4a2a04');
   }
-  return tex(c);
+  texture.needsUpdate = true;
+  return texture;
 }
 
 // Black and white squares that wrap round the bowl.
@@ -69,7 +72,7 @@ function checkerTexture() {
 
 // A five-pointed gold star decal for the side faces of the plinth.
 function starTexture() {
-  const S = 256, c = makeCanvas(S, S), g = c.getContext('2d');
+  const S = 128, c = makeCanvas(S, S), g = c.getContext('2d');
   g.translate(S / 2, S / 2);
   g.beginPath();
   for (let k = 0; k < 10; k++) {
@@ -82,7 +85,7 @@ function starTexture() {
   grad.addColorStop(1, '#e8a417');
   g.fillStyle = grad;
   g.fill();
-  g.lineWidth = 10;
+  g.lineWidth = 5;
   g.strokeStyle = '#8a5a08';
   g.stroke();
   return tex(c);
@@ -90,7 +93,7 @@ function starTexture() {
 
 // A soft round glow, for the halo round the cup.
 function glowTexture() {
-  const S = 256, c = makeCanvas(S, S), g = c.getContext('2d');
+  const S = 128, c = makeCanvas(S, S), g = c.getContext('2d');
   const grad = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
   grad.addColorStop(0, 'rgba(255,240,190,1)');
   grad.addColorStop(0.25, 'rgba(255,214,110,0.55)');
@@ -133,12 +136,12 @@ function beamMaterial() {
 
 // A big number for the front of a podium step.
 function numberTexture(n, fill) {
-  const S = 256, c = makeCanvas(S, S), g = c.getContext('2d');
+  const S = 128, c = makeCanvas(S, S), g = c.getContext('2d');
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.font = `900 italic 230px ${FONT}`;
+  g.font = `900 italic 115px ${FONT}`;
   g.lineJoin = 'round';
-  g.lineWidth = 26;
+  g.lineWidth = 13;
   g.strokeStyle = INK;
   g.strokeText(String(n), S / 2, S * 0.56);
   g.fillStyle = fill;
@@ -203,7 +206,8 @@ export function buildJohanCup({ winner = null, colors = [], env = null } = {}) {
     return m;
   };
   const plaqueMat = (t) => new THREE.MeshPhysicalMaterial({ map: t, metalness: 0.75, roughness: 0.28, envMap: env, envMapIntensity: 1.4, clearcoat: 0.5 });
-  facet(plaqueMat(plaqueTexture('JOHAN CUP', winner ? winner.name : '', winner && winner.color)), 0, 0.56, 0.3);
+  const plaque = plaqueTexture('JOHAN CUP', winner?.name, winner?.color);
+  facet(plaqueMat(plaque), 0, 0.56, 0.3);
   facet(plaqueMat(plaqueTexture('CHAMPION')), Math.PI, 0.56, 0.3);
   const starMat = new THREE.MeshStandardMaterial({ map: starTexture(), transparent: true, metalness: 0.6, roughness: 0.3, envMap: env });
   for (const a of [Math.PI / 2, -Math.PI / 2, Math.PI / 4, -Math.PI / 4, (3 * Math.PI) / 4, (-3 * Math.PI) / 4]) facet(starMat, a, 0.3, 0.3);
@@ -217,10 +221,10 @@ export function buildJohanCup({ winner = null, colors = [], env = null } = {}) {
     P(0.38, 0.86), P(0.47, 0.99), P(0.53, 1.14), P(0.555, 1.3), P(0.59, 1.43), P(0.66, 1.53), P(0.7, 1.56),
     P(0.69, 1.585), P(0.62, 1.56), P(0.54, 1.47), P(0.5, 1.3), P(0.44, 1.08), P(0.28, 0.9), P(0, 0.86),
   ];
-  add(new THREE.LatheGeometry(outer, 72), gold);
+  add(new THREE.LatheGeometry(outer, 40), gold);
   // a knot on the stem, with a gem for every racer round it
-  add(new THREE.SphereGeometry(0.15, 32, 20), gold, 0, Y0 + 0.43);
-  add(new THREE.TorusGeometry(0.155, 0.025, 12, 48), gold, 0, Y0 + 0.43).rotation.x = Math.PI / 2;
+  add(new THREE.SphereGeometry(0.15, 16, 10), gold, 0, Y0 + 0.43);
+  add(new THREE.TorusGeometry(0.155, 0.025, 6, 24), gold, 0, Y0 + 0.43).rotation.x = Math.PI / 2;
   colors.forEach((col, k) => {
     const a = (k / colors.length) * TAU + Math.PI / 2 - TAU / colors.length / 2;
     const gem = add(
@@ -233,11 +237,11 @@ export function buildJohanCup({ winner = null, colors = [], env = null } = {}) {
   // the chequered band round the bowl, between two gold rims
   const band = [P(0.465, 0.97), P(0.505, 1.07), P(0.54, 1.18)];
   for (const v of band) v.x += 0.008;
-  add(new THREE.LatheGeometry(band, 72), new THREE.MeshPhysicalMaterial({ map: checkerTexture(), roughness: 0.25, clearcoat: 1, envMap: env, envMapIntensity: 0.8 }));
-  add(new THREE.TorusGeometry(0.472, 0.024, 10, 72), gold, 0, Y0 + 0.965).rotation.x = Math.PI / 2;
-  add(new THREE.TorusGeometry(0.55, 0.024, 10, 72), gold, 0, Y0 + 1.185).rotation.x = Math.PI / 2;
+  add(new THREE.LatheGeometry(band, 40), new THREE.MeshPhysicalMaterial({ map: checkerTexture(), roughness: 0.25, clearcoat: 1, envMap: env, envMapIntensity: 0.8 }));
+  add(new THREE.TorusGeometry(0.472, 0.024, 6, 40), gold, 0, Y0 + 0.965).rotation.x = Math.PI / 2;
+  add(new THREE.TorusGeometry(0.55, 0.024, 6, 40), gold, 0, Y0 + 1.185).rotation.x = Math.PI / 2;
   // a rolled lip on the rim
-  add(new THREE.TorusGeometry(0.695, 0.03, 12, 72), gold, 0, Y0 + 1.575).rotation.x = Math.PI / 2;
+  add(new THREE.TorusGeometry(0.695, 0.03, 8, 40), gold, 0, Y0 + 1.575).rotation.x = Math.PI / 2;
 
   // --- two big swoopy handles with a curl at the bottom and a ball on top
   for (const side of [1, -1]) {
@@ -246,19 +250,19 @@ export function buildJohanCup({ winner = null, colors = [], env = null } = {}) {
       [0.66, 0.9], [0.56, 0.8], [0.6, 0.7], [0.7, 0.72], [0.7, 0.82], [0.62, 0.84],
     ].map(([x, y]) => new THREE.Vector3(side * x, Y0 + y, 0));
     const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.5);
-    add(new THREE.TubeGeometry(curve, 120, 0.055, 14, false), gold);
+    add(new THREE.TubeGeometry(curve, 48, 0.055, 10, false), gold);
     add(new THREE.SphereGeometry(0.055, 14, 10), gold, pts[pts.length - 1].x, pts[pts.length - 1].y, 0);
-    add(new THREE.SphereGeometry(0.075, 20, 14), gold, side * 0.98, Y0 + 1.53, 0);
+    add(new THREE.SphereGeometry(0.075, 12, 8), gold, side * 0.98, Y0 + 1.53, 0);
   }
 
   // --- the lid, and the winged racing wheel on top
   const lid = [P(0, 1.86), P(0.12, 1.84), P(0.32, 1.76), P(0.5, 1.66), P(0.62, 1.59), P(0.63, 1.57), P(0, 1.57)];
-  add(new THREE.LatheGeometry(lid, 72), gold);
+  add(new THREE.LatheGeometry(lid, 40), gold);
   add(new THREE.LatheGeometry([P(0, 2.02), P(0.06, 2.0), P(0.05, 1.93), P(0.1, 1.88), P(0.14, 1.84), P(0, 1.84)], 32), gold);
   const top = new THREE.Group();
   top.position.set(0, Y0 + 2.27, 0);
   group.add(top);
-  const tyre = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.075, 18, 48), rubber);
+  const tyre = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.075, 10, 30), rubber);
   tyre.castShadow = true;
   top.add(tyre);
   const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.07, 32), gold);
@@ -273,7 +277,7 @@ export function buildJohanCup({ winner = null, colors = [], env = null } = {}) {
     hub.add(spoke);
   }
   top.add(new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 10), new THREE.MeshPhysicalMaterial({ color: 0xff3b30, emissive: 0xff3b30, emissiveIntensity: 0.4, clearcoat: 1, roughness: 0.1 })).translateZ(0.04));
-  const wingGeo = new THREE.ExtrudeGeometry(wingShape(), { depth: 0.04, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 3, curveSegments: 10 });
+  const wingGeo = new THREE.ExtrudeGeometry(wingShape(), { depth: 0.04, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 2, curveSegments: 6 });
   wingGeo.translate(0, 0, -0.02);
   const wingMat = gold.clone();
   wingMat.side = THREE.DoubleSide;
@@ -285,6 +289,8 @@ export function buildJohanCup({ winner = null, colors = [], env = null } = {}) {
     w.castShadow = true;
     top.add(w);
   }
+  group.userData.plaque = plaque;
+  group.userData.gold = [gold, wingMat];
   group.userData.top = top;
   group.userData.height = Y0 + 2.6;
   return group;
@@ -301,18 +307,8 @@ const T_LAND = 2.8; // the cup lands on the champion this long after the start
 // The prize-giving at the start line of a track. order: car indices, champion first.
 export class Ceremony {
   constructor({ track, s, order, colors, winner, env }) {
-    this.track = track;
-    this.s = s;
-    this.order = order;
-    this.t = 0;
-    this.landed = false;
     this.group = new THREE.Group();
     this.group.name = 'Ceremony';
-    const f = track.sample(s, Track.frame());
-    this.frame = f;
-    const m = new THREE.Matrix4().makeBasis(f.side, f.up, f.tan);
-    m.setPosition(f.pos);
-    this.group.applyMatrix4(m);
 
     // the podium: three rounded steps with a big number on the front, on a red carpet
     STEPS.forEach((st, k) => {
@@ -348,9 +344,31 @@ export class Ceremony {
     this.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.7, 60, 40, 1, true), beamMaterial());
     this.beam.position.set(0, STEPS[0].h + 30, 0);
     this.group.add(this.beam);
-    this.light = new THREE.PointLight(0xffd98a, 0, 14, 1.6);
-    this.light.position.set(0, STEPS[0].h + 3.5, 2.5);
-    this.group.add(this.light);
+    // Keep the scene's lights constant. A pool of light on the podium and
+    // the gold itself pulse on impact without rebuilding every lit shader.
+    this.pool = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.MeshBasicMaterial({
+      map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0,
+    }));
+    this.pool.rotation.x = -Math.PI / 2;
+    this.pool.position.y = STEPS[0].h + 0.01;
+    this.group.add(this.pool);
+    this.reset(track, s, order);
+  }
+
+  // The podium and trophy live as long as the cars. Reuse their GPU resources
+  // even when a different racer wins the next cup on another circuit.
+  reset(track, s, order, winner) {
+    this.s = s;
+    this.order = order;
+    this.t = 0;
+    this.landed = false;
+    this.frame = track.sample(s, Track.frame());
+    const f = this.frame;
+    this.group.position.copy(f.pos);
+    this.group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.side, f.up, f.tan));
+    this.cup.rotation.y = this.beam.rotation.y = 0;
+    if (winner) plaqueTexture('JOHAN CUP', winner.name, winner.color, this.cup.userData.plaque);
+    this.update(0, 0);
   }
 
   // Where each car stands: { s, lat, y }. Top three on the steps, the rest
@@ -387,13 +405,16 @@ export class Ceremony {
       this.cup.rotation.y += dt * 0.75;
     }
     const beamOn = clamp(t / 0.6, 0, 1) * (1 - smoothstep(T_LAND + 0.2, T_LAND + 1.4, t));
-    this.beam.material.uniforms.opacity.value = beamOn * 0.7;
+    this.beam.material.uniforms.opacity.value = beamOn * 0.46;
     this.beam.visible = beamOn > 0.001;
     this.beam.rotation.y += dt * 0.4;
     const glow = smoothstep(T_LAND - 0.8, T_LAND + 0.2, t);
     this.halo.position.copy(this.cup.position).y += 1.6;
-    this.halo.material.opacity = (0.12 + 0.05 * Math.sin(time * 3)) * glow;
-    this.light.intensity = glow * 14 + (t > T_LAND ? Math.exp(-(t - T_LAND) * 3) * 60 : 0);
+    const flash = this.landed ? Math.exp(-(t - T_LAND) * 3.5) : 0;
+    this.halo.material.opacity = (0.23 + 0.05 * Math.sin(time * 3)) * glow + 0.65 * flash;
+    this.halo.scale.setScalar(5 + 2 * flash);
+    this.pool.material.opacity = 0.18 * glow + 0.72 * flash;
+    for (const metal of this.cup.userData.gold) metal.emissiveIntensity = 0.2 + 14 * glow + 36 * flash;
     return landedNow;
   }
 }

@@ -1,23 +1,8 @@
 import * as THREE from 'three';
 
-// A track has one sun and one painted environment. Store their lighting by
-// surface orientation in a small octahedral map. The left half holds diffuse
-// light, the right the view-dependent road reflection. RGB holds sky light, alpha
-// is the unoccluded sun term so moving objects can still cast live shadows.
-export function bakeLighting(renderer, scene, target = new THREE.WebGLRenderTarget(256, 128, {
-  type: THREE.HalfFloatType, depthBuffer: false,
-})) {
-  const probe = new THREE.Scene();
-  probe.environment = scene.environment;
-  probe.environmentIntensity = scene.environmentIntensity;
-  for (const light of scene.children) {
-    if (light.isHemisphereLight) probe.add(light.clone());
-    if (light.isDirectionalLight) {
-      const key = new THREE.DirectionalLight(0xffffff, 1);
-      key.position.subVectors(light.position, light.target.position).normalize();
-      probe.add(key);
-    }
-  }
+// The light field belongs to the track. The bake shader and its geometry
+// belong to the renderer and stay warm when the old field is disposed.
+function makeLightProbe() {
   const material = new THREE.MeshStandardMaterial({ roughness: 0.72 });
   material.onBeforeCompile = sh => {
     sh.fragmentShader = sh.fragmentShader
@@ -41,7 +26,29 @@ export function bakeLighting(renderer, scene, target = new THREE.WebGLRenderTarg
       `);
   };
   const plane = new THREE.PlaneGeometry(2, 2);
-  probe.add(new THREE.Mesh(plane, material));
+  return new THREE.Mesh(plane, material);
+}
+const lightProbe = makeLightProbe();
+
+// A track has one sun and one painted environment. Store their lighting by
+// surface orientation in a small octahedral map. The left half holds diffuse
+// light, the right the view-dependent road reflection. RGB holds sky light, alpha
+// is the unoccluded sun term so moving objects can still cast live shadows.
+export function bakeLighting(renderer, scene, target = new THREE.WebGLRenderTarget(256, 128, {
+  type: THREE.HalfFloatType, depthBuffer: false,
+})) {
+  const probe = new THREE.Scene();
+  probe.environment = scene.environment;
+  probe.environmentIntensity = scene.environmentIntensity;
+  for (const light of scene.children) {
+    if (light.isHemisphereLight) probe.add(light.clone());
+    if (light.isDirectionalLight) {
+      const key = new THREE.DirectionalLight(0xffffff, 1);
+      key.position.subVectors(light.position, light.target.position).normalize();
+      probe.add(key);
+    }
+  }
+  probe.add(lightProbe.clone());
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2);
   camera.position.z = 1;
   const previous = renderer.getRenderTarget();
@@ -50,8 +57,6 @@ export function bakeLighting(renderer, scene, target = new THREE.WebGLRenderTarg
     renderer.render(probe, camera);
   } finally {
     renderer.setRenderTarget(previous);
-    material.dispose();
-    plane.dispose();
   }
   return target;
 }
@@ -61,14 +66,27 @@ export function lightScenery(group, texture) {
     const m = o.material;
     if (!m?.isMeshStandardMaterial || m.isMeshPhysicalMaterial || m.transparent ||
         m.roughness < 0.6 || m.metalness || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return;
-    // Skip the second texture fetch entirely for rough ground and walls.
-    if (m.roughness < 1) m.defines.ROAD_SHEEN = 1;
+    // Only the textured road and kerbs need the view-dependent sheen.
+    if (m.map && m.roughness < 1) m.defines.ROAD_SHEEN = 1;
     m.onBeforeCompile = sh => {
       sh.uniforms.uLighting = { value: texture };
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <shadowmap_pars_fragment>', `#include <shadowmap_pars_fragment>
           #include <shadowmask_pars_fragment>
           uniform sampler2D uLighting;
+          // One hardware-filtered depth lookup covers four neighbours. The
+          // snapped sun projection keeps their grid still as the car moves.
+          float sceneryShadow() {
+            #if defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF) && NUM_DIR_LIGHT_SHADOWS == 1
+              if (!receiveShadow) return 1.0;
+              vec3 p = vDirectionalShadowCoord[0].xyz / vDirectionalShadowCoord[0].w;
+              p.z += directionalLightShadows[0].shadowBias;
+              if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) return 1.0;
+              return texture(directionalShadowMap[0], p);
+            #else
+              return getShadowMask();
+            #endif
+          }
           vec2 lightUV(vec3 n) {
             vec2 p = n.xy / dot(abs(n), vec3(1.0));
             if (n.z < 0.0) p = (1.0 - abs(p.yx)) * mix(vec2(-1.), vec2(1.), step(vec2(0.), p));
@@ -77,7 +95,7 @@ export function lightScenery(group, texture) {
         .replace(/#include <lights_physical_fragment>[\s\S]*?#include <opaque_fragment>/, `
           vec3 n = transformNormalByInverseViewMatrix(normal, viewMatrix);
           vec4 light = texture2D(uLighting, lightUV(n));
-          vec3 sun = directionalLights[0].color * getShadowMask();
+          vec3 sun = directionalLights[0].color * sceneryShadow();
           vec3 highlight = light.rgb * 0.025;
           #ifdef ROAD_SHEEN
           vec3 viewDir = transformDirectionByInverseViewMatrix(normalize(vViewPosition), viewMatrix);
@@ -102,10 +120,23 @@ function opaqueShadow(renderer, object, camera, shadowCamera, geometry, depth) {
   if (!depth.alphaTest && !depth.alphaHash) depth.map = null;
 }
 
+// Three reuses a single depth material. A two-sided ramp following a
+// one-sided instance can otherwise request a new variant halfway round.
+const twoSidedDepth = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
+
+export function releaseLighting() {
+  lightProbe.geometry.dispose();
+  lightProbe.material.dispose();
+  twoSidedDepth.dispose();
+}
+
 export function prepareShadows(group) {
   group.traverse(o => {
     if (!o.castShadow || !o.isMesh || o.customDepthMaterial) return;
     const m = o.material;
+    if (m.side === THREE.DoubleSide && !m.alphaTest && !m.alphaHash && !m.displacementMap) {
+      o.customDepthMaterial = twoSidedDepth;
+    }
     if (Array.isArray(m) ? m.some(part => part.map) : m.map) o.onBeforeShadow = opaqueShadow;
   });
 }
