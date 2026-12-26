@@ -291,6 +291,9 @@ const DOOR_X = -(ROAD_HALF + 14.1); // the garage doors
 const GX = DOOR_X - 4; // the middle of a garage, across
 const BAY = BOX_GAP - 0.6; // a garage's length along the lane (a little gap between two)
 const CREW_LEAD = 3.4; // the crew set off from the garage this long before their car stops
+const CARRY_RUN = 1.35; // seconds to run out of the garage carrying a fresh tyre
+const PLACE_T = 0.48; // seconds to lower the fresh tyre onto the paving and let go
+const STEP_T = 0.42; // seconds to step aside from the tyre into the ready crouch
 const NOT_YET = 1e9;
 const JACK_LIFT = 0.26;
 const TYRE_HALF = 0.17 / 0.41; // half a tyre's width, as a share of its radius (car.js)
@@ -330,7 +333,7 @@ function laneGeometry(track, s0, s1) {
     const s = s0 + ((s1 - s0) * k) / n;
     const w = LANE_W * smoothstep(0, 26, s - s0) * smoothstep(0, 26, s1 - s);
     track.sample(s, F);
-    for (const [lat, y] of [[LANE_IN + 0.05, PAVING], [LANE_IN - w, PAVING], [LANE_IN - w - 0.8, -1.1]]) {
+    for (const [lat, y] of [[LANE_IN + 0.05, PAVING], [LANE_IN - w, PAVING], [LANE_IN - w - 0.8, -1.8]]) {
       pos.push(F.pos.x + F.side.x * lat, F.pos.y + y, F.pos.z + F.side.z * lat);
       uv.push(-lat / 6, s / 6);
     }
@@ -555,7 +558,7 @@ function kitMaterials() {
 // following the road, with a skirt down its outer edge and its ends.
 function apronGeometry(track, s0, s1, latA, latB) {
   const F = Track.frame(), pos = [], idx = [];
-  const n = Math.ceil((s1 - s0) / 2), Y = 0.04, DOWN = -1.6;
+  const n = Math.ceil((s1 - s0) / 2), Y = 0.04, DOWN = -2.6;
   for (let k = 0; k <= n; k++) {
     const s = s0 + ((s1 - s0) * k) / n;
     track.sample(s, F);
@@ -564,7 +567,7 @@ function apronGeometry(track, s0, s1, latA, latB) {
     }
     if (k < n) {
       const i = k * 3;
-      idx.push(i, i + 4, i + 1, i, i + 3, i + 4, i + 1, i + 5, i + 2, i + 1, i + 4, i + 5);
+      idx.push(i, i + 1, i + 4, i, i + 4, i + 3, i + 1, i + 2, i + 5, i + 1, i + 5, i + 4);
     }
   }
   // the two ends, down to the ground
@@ -632,12 +635,15 @@ export class PitCrew {
     // they wait inside the garage, out of sight in the dark, and come running out
     const homeX = GX + 2.2;
     // four wheel changers (one per wheel, in the car's wheel order: front-left,
-    // front-right, rear-left, rear-right), the jack man and the lollipop man
+    // front-right, rear-left, rear-right), the jack man and the lollipop man;
+    // lined up inside the garage from back (jack) to front (lollipop) so nobody
+    // crosses paths running out
+    const homeZ = [2.2, 0.75, -0.7, -2.15, -3.6, 3.65];
     this.crew = [0, 1, 2, 3, 'jack', 'lolly'].map((job, i) => {
       const fig = new Figure(this.mats, { scale: 1.08 });
       fig.group.visible = false;
       root.add(fig.group);
-      return { fig, job, home: new THREE.Vector3(homeX - (i % 2) * 0.9, 0, -3.6 + i * 1.45), pos: new THREE.Vector3(), yaw: Math.PI / 2, ph: i * 1.7 };
+      return { fig, job, home: new THREE.Vector3(homeX - (i % 2) * 0.9, 0, homeZ[i]), pos: new THREE.Vector3(), yaw: Math.PI / 2, ph: i * 1.7 };
     });
     // wheel guns: one for each changer's right hand
     const K = kitShapes();
@@ -729,24 +735,30 @@ export class PitCrew {
       const mid = w.home.z > middle ? -1 : 1; // which way along the car its middle is
       const hw = car.R * TYRE_HALF;
       const fresh = w.pivot.clone();
-      fresh.visible = true;
+      fresh.visible = false; // carried out of the garage by its changer, not sitting out already
       fresh.rotation.set(0, 0, 0);
       fresh.scale.setScalar(1);
       const freshAt = new THREE.Vector3(work.x + side * (mid < 0 ? -0.1 : 0.38), car.R, work.z + mid * 0.9);
-      fresh.position.copy(freshAt);
+      const carryDist = 0.4 + hw;
+      const dropDir = new THREE.Vector3(side * 0.9, 0, -mid * 0.43).normalize();
+      const drop = new THREE.Vector3(freshAt.x + dropDir.x * carryDist, 0, freshAt.z + dropDir.z * carryDist);
+      const dropYaw = Math.atan2(freshAt.x - drop.x, freshAt.z - drop.z);
+      const dropRotY = dropYaw + side * (Math.PI / 2);
+      const carryY = Math.max(car.R + 0.56, 0.98);
+      fresh.position.copy(this.crew[i].home).setY(carryY);
       this.root.add(fresh);
       const oldAt = new THREE.Vector3(work.x + side * 0.18, hw, work.z - mid * (0.42 + car.R));
       // which way he turns for the fresh one: 1 to his left, -1 to his right
       const hand = mid * side;
-      return { i, side, mid, hand, hw, work, ready, fresh, freshAt, old: null, oldAt, stage: 0, hub: new THREE.Vector3(PIT_LAT + w.home.x, car.R, w.home.z) };
+      return { i, side, mid, hand, hw, work, ready, fresh, freshAt, carryDist, carryY, drop, dropYaw, dropRotY, old: null, oldAt, stage: 0, hub: new THREE.Vector3(PIT_LAT + w.home.x, car.R, w.home.z) };
     });
     this.show = { car, run, audio, wheels, went: false, dropped: false, jacked: false, after: 0 };
     this.crew.forEach((c) => {
       c.from = c.pos.clone();
       c.out = NOT_YET; // when he sets off, seconds into the run (not known yet)
     });
-    this.jack.visible = true;
-    this.lolly.visible = true;
+    this.jack.visible = false;
+    this.lolly.visible = false;
     for (const f of this.faces) f.material = this.signs.stop;
     // spots for the two without a wheel
     const tail = Math.min(...car.wheels.map((w) => w.home.z)) - car.R - 0.75;
@@ -799,19 +811,55 @@ export class PitCrew {
     for (const wh of sh.wheels) {
       const c = this.crew[wh.i], w = car.wheels[wh.i];
       const k = wh.i * STAGGER, lt = a - k;
-      // sets off from the garage as the car turns in, and waits crouched
-      const go = ease(c.out, c.out + 1.35, T);
+      // sets off from the garage carrying the fresh tyre, sets it down, and
+      // steps into the ready crouch before the car arrives
+      const go = ease(c.out, c.out + CARRY_RUN, T);
+      const place = ease(c.out + CARRY_RUN, c.out + CARRY_RUN + PLACE_T, T);
+      const toReady = ease(c.out + CARRY_RUN + PLACE_T, c.out + CARRY_RUN + PLACE_T + STEP_T, T);
       const stepIn = ease(-0.12, W.kneel, a);
-      let pose, yaw = wh.side > 0 ? -Math.PI / 2 : Math.PI / 2;
+      const workYaw = wh.side > 0 ? -Math.PI / 2 : Math.PI / 2;
+      let pose, yaw = workYaw;
       let holdL = 0, holdR = 0, gunOn = 0; // how firmly each hand is on the tyre, and the gun on the nut (0..1)
-      if (!gone) c.pos.lerpVectors(c.from, wh.ready, go).lerp(wh.work, stepIn);
-      if (go < 1) {
-        // running out, turning to face the car as he arrives
-        c.ph += dt * 13;
-        const dir = Math.atan2(wh.ready.x - c.from.x, wh.ready.z - c.from.z);
-        yaw = lerpAngle(dir, yaw, ease(0.75, 1, go));
-        pose = mixPose(runPose(c.ph, 1), POSES.ready, ease(0.8, 1, go));
+      if (!gone) {
+        if (go < 1) c.pos.lerpVectors(c.from, wh.drop, go);
+        else if (place < 1) c.pos.copy(wh.drop);
+        else c.pos.lerpVectors(wh.drop, wh.ready, toReady);
+        c.pos.lerp(wh.work, stepIn);
+      }
+      if (wh.stage < 4) wh.fresh.visible = T >= c.out;
+      if (go < 1 && a < -0.12) {
+        // running out carrying the fresh tyre in front, turning to set it down
+        c.ph += dt * 12.5;
+        const dir = Math.atan2(wh.drop.x - c.from.x, wh.drop.z - c.from.z);
+        yaw = lerpAngle(dir, wh.dropYaw, ease(0.72, 1, go));
+        const endRun = ease(0.75, 1, go);
+        pose = mixPose(runPose(c.ph, 0.68), mixPose(POSES.stand, POSES.place, 0.25, _pa), endRun);
+        const bob = Math.abs(Math.sin(c.ph)) * 0.045 * (1 - endRun);
+        const wheelYaw = yaw + wh.side * (Math.PI / 2);
+        wh.fresh.position.set(c.pos.x + Math.sin(yaw) * wh.carryDist, wh.carryY + bob, c.pos.z + Math.cos(yaw) * wh.carryDist);
+        wh.fresh.rotation.set(0, wheelYaw, 0);
+        this._carryGrips(wh, wh.fresh.position, wheelYaw, 0);
+        holdL = holdR = 1;
+      } else if (place < 1 && a < -0.12) {
+        // lowering the tyre smoothly onto its spot on the paving, then letting go
+        const settle = ease(0, 0.85, place);
+        yaw = wh.dropYaw;
+        pose = mixPose(mixPose(POSES.stand, POSES.place, 0.25, _pa), POSES.place, settle);
+        const wheelYaw = lerpAngle(wh.dropRotY, 0, settle);
+        wh.fresh.position.set(wh.freshAt.x, lerp(wh.carryY, wh.freshAt.y, settle), wh.freshAt.z);
+        wh.fresh.rotation.set(0, wheelYaw, 0);
+        this._carryGrips(wh, wh.fresh.position, wheelYaw, settle);
+        holdL = holdR = 1 - ease(0.82, 1, place);
+      } else if (toReady < 1 && a < -0.12) {
+        // tyre is standing at freshAt; step aside to ready and face the car
+        wh.fresh.position.copy(wh.freshAt);
+        wh.fresh.rotation.set(0, 0, 0);
+        c.ph += dt * 9;
+        yaw = lerpAngle(wh.dropYaw, workYaw, toReady);
+        pose = mixPose(mixPose(POSES.place, POSES.ready, toReady, _pa), runPose(c.ph, 0.35), Math.sin(toReady * Math.PI) * 0.45);
       } else if (a < W.kneel) {
+        wh.fresh.position.copy(wh.freshAt);
+        wh.fresh.rotation.set(0, 0, 0);
         pose = mixPose(POSES.ready, POSES.kneel, stepIn);
       } else if (lt < W.gun) {
         // gun on the nut: brrrt, and the wheel rattles
@@ -915,6 +963,7 @@ export class PitCrew {
     // --- the jack man: steps in behind as the car stops, pumps it up, lets it down
     {
       const c = this.crew[4], sp = this.spots;
+      this.jack.visible = gone || T >= c.out;
       const go = ease(c.out, c.out + 1.5, T);
       const stepIn = ease(JACK.in, JACK.up, a), stepOut = ease(JACK.downEnd, JACK.downEnd + 0.4, a);
       if (!gone) c.pos.lerpVectors(c.from, sp.jackReady, go).lerp(sp.jackWork, stepIn * (1 - stepOut));
@@ -971,6 +1020,7 @@ export class PitCrew {
       if (gone) pose = this._after(c, x, dt, POSES.lollyUp);
       else c.yaw = yaw;
       this._put(c, pose);
+      this.lolly.visible = c.fig.group.visible;
       // the pole is in his hands, a little in front of him: held out level
       // over the nose, then swung straight up; it goes where he goes
       const hold = ease(0.55, 1, go);
@@ -989,6 +1039,18 @@ export class PitCrew {
 
     // everyone back inside and the car long gone: out of sight till next time
     if (run.done && x > 7) this.stop();
+  }
+
+  // Where a changer's hands hold a fresh tyre while running it out from the
+  // garage (settle = 0) and lowering it upright onto the paving (settle = 1).
+  _carryGrips(wh, p, wheelYaw, settle) {
+    const R = wh.hub.y, s = wh.side;
+    const ang = lerp(0.18, 0.82, settle);
+    const sideOff = R * 0.9 * Math.cos(ang), upOff = R * 0.9 * Math.sin(ang), backOff = wh.hw * 0.4;
+    const lx = s * Math.sin(wheelYaw), lz = s * Math.cos(wheelYaw);
+    const bx = s * Math.cos(wheelYaw), bz = -s * Math.sin(wheelYaw);
+    _gl.set(p.x + lx * sideOff + bx * backOff, p.y + upOff, p.z + lz * sideOff + bz * backOff);
+    _gr.set(p.x - lx * sideOff + bx * backOff, p.y + upOff, p.z - lz * sideOff + bz * backOff);
   }
 
   // Where a changer's hands go on a wheel at p (into _gl and _gr). In front

@@ -9,7 +9,7 @@ import { FoamWall, PitBox, GoldRing, FallingBranch, PIT_LAT, PAVING } from './pr
 import { LANE_FROM, LANE_TO, BOX_GAP, PitLane } from './pitlane.js';
 import { ROAD_HALF, LAT_MAX } from './course.js';
 import { Car, CAR_SPECS, CAR_SHADOW, RAINBOW, batchWheels } from './car.js';
-import { Race, PLAYER_VMAX, BOOST_V, START_S, MUD_SLIP_TIME } from './race.js';
+import { Race, PLAYER_VMAX, BOOST_V, START_S, MUD_SLIP_TIME, lapStatus } from './race.js';
 import { AudioSys, musicLevel } from './audio.js';
 import { Announcer } from './announcer.js';
 import { Commentator, allLines, linesFor, cupWinLines } from './commentary.js';
@@ -128,7 +128,7 @@ function loadLevel(id) {
     const p = b.treePos(new THREE.Vector3());
     keepOut.push({ x: p.x, z: p.z, r: 10 });
   }
-  const w = buildWorld(group, t, theme, { keepOut, lane });
+  const w = buildWorld(group, t, theme, { keepOut, lane, pitS: def.course.pit?.s ?? null });
   w.batchFixtures();
   sky.setTheme(theme);
   sky.update(t.pts[0]);
@@ -457,7 +457,7 @@ const ui = {
   select: $('select'), hud: $('hud'), count: $('count'), touch: $('touch'), finish: $('finish'), cupScreen: $('cupScreen'),
   board: $('board'), finPts: $('finPts'), cupChip: $('cupChip'), again: $('again'),
   carName: $('carName'), placeNum: $('placeNum'), placeSuf: $('placeSuf'), place: $('place'),
-  lapNum: $('lapNum'), speedFill: $('speedFill'), speedNum: $('speedNum'), hint: $('hint'), banner: $('banner'),
+  lap: $('lap'), lapNum: $('lapNum'), lapTotal: $('lapTotal'), speedFill: $('speedFill'), speedNum: $('speedNum'), hint: $('hint'), banner: $('banner'),
   finPlace: $('finPlace'), finMedal: $('finMedal'), fade: $('fade'), speedo: $('speedo'),
 };
 const show = (el, on) => el.classList.toggle('hidden', !on);
@@ -674,7 +674,7 @@ function startGrid(glide = G.state === 'select') {
     trackLength: track.length, laps: G.laps, pitLap: G.laps >= 3 ? 2 : 0, playerIndex: G.sel, count: N,
     seed: (Math.random() * 1e9) | 0, course: level.def.course,
   });
-  $('lapTotal').textContent = G.laps;
+  syncLap(1, G.race.laps, false);
   announcer.stop();
   const cup = G.cup ? { race: G.cup.raceNo, races: G.cup.races } : null;
   G.com = new Commentator({ names: CAR_SPECS.map((c) => c.name), playerIndex: G.sel, laps: G.laps, trackName: level.def.name, cup });
@@ -717,18 +717,28 @@ function startGrid(glide = G.state === 'select') {
   G.swooped = false;
 }
 
+function syncLap(lap, total, pop = false) {
+  const st = lapStatus(lap, total);
+  G.lapShown = st.current;
+  ui.lapNum.textContent = String(st.current);
+  ui.lapTotal.textContent = String(st.total);
+  ui.lap.classList.toggle('final', st.isFinal && st.total > 1);
+  if (pop) bounce(ui.lap, 'scale(1.32) rotate(4deg)', 420);
+}
+
 function go() {
   G.race.start();
   G.state = 'race';
   G.t = 0;
   show(ui.hud, true);
-  ui.lapNum.textContent = '1';
+  syncLap(1, G.race.laps, false);
   audio.cheer(2.6, 0.3);
   audio.startMusic();
 }
 
 function finishRace() {
   const place = G.race.player.place;
+  syncLap(G.race.lapOf(G.race.player), G.race.laps, false);
   abortPit();
   G.state = 'finish';
   G.t = 0;
@@ -1623,9 +1633,8 @@ function updateHud(dt) {
   }
   const lap = race.lapOf(p);
   if (lap !== G.lapShown) {
-    G.lapShown = lap;
-    ui.lapNum.textContent = lap;
-    if (lap === G.laps) {
+    syncLap(lap, race.laps, true);
+    if (lap === race.laps) {
       banner('FINAL LAP!');
       audio.blip();
       audio.cheer(2.2, 0.3);
