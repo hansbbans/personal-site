@@ -6,6 +6,7 @@ import { mulberry32, makeNoise2D, fbm, smoothstep, lerp, makeCanvas, TAU } from 
 import { buildCrowd } from './crowd.js';
 import { buildSpeedway, SPEEDWAY_BAND } from './speedway.js';
 import { PIT_S } from './course.js';
+import { LANE_FROM } from './pitlane.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const FONT = '"Arial Rounded MT Bold", "Avenir Next", "Helvetica Neue", Arial, sans-serif';
@@ -163,7 +164,7 @@ function landGrid() {
 // keepOut: [{x, z, r}] spots that scattered scenery must stay clear of.
 // lane: [from, to] along the lap where the pit lane runs down the right-hand
 // side (no posts, tyres or plants there), or null.
-export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = {}) {
+export function buildWorld(scene, track, theme, { keepOut = [], lane = null, pitS = null } = {}) {
   const inLane = (s, side) => !!lane && side < 0 && s > lane[0] - 2 && s < lane[1] + 2;
   // Where nothing may grow: [{x, z, r}], filled in below (pit lane, grandstands).
   // A plant that lands there is still made (so every other one falls exactly
@@ -472,8 +473,13 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
   }
   // the billboards (built further down): where each stands, and which side of the road
   const adSpots = [0.148, 0.279, 0.415, 0.552, 0.7, 0.842].map((f) => f * track.length);
-  // outside of the bend; on the speedway the stands are there, so inside
-  const adSide = (s) => (speedway ? -outside(s) : track.curvatureAt(s) > 0 ? -1 : 1);
+  // outside of the bend; on the speedway the stands are there, so inside.
+  // Never on the right side along the pit lane or garages.
+  const adSide = (s) => {
+    const side = speedway ? -outside(s) : track.curvatureAt(s) > 0 ? -1 : 1;
+    if (lane && side < 0 && s > lane[0] - 25 && s < lane[1] + 25) return 1;
+    return side;
+  };
   for (const s of adSpots) {
     track.sample(s, F);
     const d = adSide(s) * (ROAD_HALF + 17);
@@ -793,7 +799,8 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null } = 
   let oval = null;
   if (speedway) {
     // the stands open for the row of garages (seven, BOX_GAP apart)
-    oval = buildSpeedway(scene, track, { outside, gaps: [[PIT_S - 50, PIT_S + 50]], wallGaps: lane ? [lane] : null, rnd, spots: seats });
+    const pitAt = pitS ?? (lane ? lane[0] + LANE_FROM : PIT_S);
+    oval = buildSpeedway(scene, track, { outside, gaps: [[pitAt - 50, pitAt + 50]], wallGaps: lane ? [lane] : null, rnd, spots: seats });
     world.crowdEverywhere = true;
   }
   const crowd = buildCrowd(scene, seats, rnd, { winter: !!theme.snow });

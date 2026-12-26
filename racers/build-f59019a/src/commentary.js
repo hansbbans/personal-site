@@ -13,8 +13,7 @@ export const PRI = { ELSEWHERE: 0, MINOR: 1, KEY: 2, BIG: 3 };
 // How long a line may wait in the queue before it is stale (seconds).
 const TTL = [3.5, 2.5, 3, 8];
 // Lines that wait longer than that: the last lap is still the last lap a few
-// seconds in, and a race with no "final lap!" is missing something. Lap two
-// of three starts just after the call into the pits, so it waits its turn.
+// seconds in, and a race with no "final lap!" is missing something.
 const PATIENT = { finalLap: 9, lap: 6 };
 // Quiet needed after a line before the next one, by priority (seconds).
 const GAP = [3.2, 0.9, 0.3, 0];
@@ -321,8 +320,7 @@ export class Commentator {
       if (!race.pitting) this.say('pitOut', PRI.BIG, 'pit');
     }
     if (race.pitting) {
-      // the line comes up just after the call into the pits: the new lap is
-      // still called, on the way down the lane
+      // keep lap calls working if a custom course ever pits near the start line
       this._laps(race);
       return;
     }

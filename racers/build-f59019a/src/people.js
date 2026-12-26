@@ -25,6 +25,8 @@ export const POSES = {
   stand: { lean: 0.03, twist: 0, aL: [0.05, 0.1, 0.18], aR: [0.05, 0.1, 0.18], lL: [0, 0], lR: [0, 0], head: [0, 0] },
   // on the toes, knees bent, hands ready: waiting for the car
   ready: { lean: 0.48, twist: 0, aL: [0.75, 0.2, 0.9], aR: [0.75, 0.2, 0.9], lL: [0.85, 1.5], lR: [0.6, 1.3], head: [-0.3, 0] },
+  // leaning forward at the hips to set a fresh tyre down in front of the knees
+  place: { lean: 0.78, twist: 0, aL: [0.95, 0.22, 0.35], aR: [0.95, 0.22, 0.35], lL: [0.44, 0.9], lR: [0.3, 0.68], head: [-0.35, 0] },
   // on both knees, the left a little forward, reaching for the wheel. (No
   // foot planted out in front: the wheel comes off to just there.)
   kneel: { lean: 0.32, twist: 0, aL: [1.2, 0.12, 0.45], aR: [1.2, 0.12, 0.45], lL: [0.3, 2.02], lR: [-0.12, 1.6], head: [-0.15, 0] },
