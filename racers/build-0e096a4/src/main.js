@@ -7,6 +7,7 @@ import { Minimap } from './minimap.js';
 import { buildSky, buildWorld } from './world.js';
 import { FoamWall, PitBox, GoldRing, FallingBranch, PIT_LAT, PAVING } from './props.js';
 import { LANE_FROM, LANE_TO, BOX_GAP, PitLane } from './pitlane.js';
+import { portraits } from './portraits.js';
 import { raceField } from './field.js';
 import { LANE_COUNT, ROAD_HALF, LAT_MAX } from './course.js';
 import { Car, CAR_SPECS, CAR_SHADOW, RAINBOW, batchWheels } from './car.js';
@@ -58,7 +59,6 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
-resize();
 
 // ------------------------------------------------------------------ world
 const sky = buildSky(scene, renderer);
@@ -173,14 +173,14 @@ function loadLevel(id) {
 // The garage owns all the models. Only the eight visible lanes drive the
 // simulation, sound, map and standings. Car.index stays its garage number.
 const fleet = CAR_SPECS.map((s, i) => new Car(s, i));
+for (const car of fleet) car.bakeShadow();
+const wheels = batchWheels(fleet);
+const photos = portraits(renderer, scene.environment, fleet, wheels);
+resize();
 const cars = fleet.slice(0, N);
 const firstPick = clamp(parseInt(params.get('car') ?? '2', 10) || 0, 0, fleet.length - 1);
 sky.sun.shadow.camera.layers.enable(CAR_SHADOW);
-for (const car of fleet) {
-  car.bakeShadow();
-  scene.add(car.root);
-}
-const wheels = batchWheels(fleet);
+for (const car of fleet) scene.add(car.root);
 scene.add(wheels.group);
 const dust = new Particles(900);
 const sparks = new Particles(260, true);
@@ -498,6 +498,21 @@ function onTap(el, fn) {
   });
 }
 
+// The camera faces the lineup. Match its left-to-right order and the
+// arrow keys, even for cars outside the eight lanes in the preview.
+const racerBtns = fleet.map((car, index) => {
+  const button = document.createElement('button');
+  button.className = 'racer';
+  button.title = car.spec.name;
+  button.setAttribute('aria-label', car.spec.name);
+  button.append(photos[index]);
+  onTap(button, () => {
+    if (G.state === 'select') pick(index);
+  });
+  return button;
+});
+$('racers').append(...racerBtns.slice().reverse());
+
 // --- track and lap choice on the pick screen
 const trackBtns = TRACKS.map((def) => {
   const b = document.createElement('button');
@@ -658,6 +673,10 @@ function pick(i, fromUser = true) {
   const start = Math.max(0, index - N + 1);
   lineUp(fleet.slice(start, start + N));
   G.sel = index - start;
+  racerBtns.forEach((button, i) => {
+    button.classList.toggle('on', i === index);
+    button.setAttribute('aria-pressed', String(i === index));
+  });
   setName();
   if (fromUser) {
     cars[G.sel].hop();
@@ -1769,6 +1788,10 @@ function update(dt) {
   const focus = cars[G.sel].root.position;
   const excite = G.state === 'grid' || G.state === 'finish' || G.pit || G.state === 'cup' ? 1 : G.state === 'race' ? 0.55 : 0.2;
   sky.update(focus);
+  if (world.updateBridge) {
+    sky.updateNight(G.time, G.race);
+    world.updateBridge(G.time, G.race);
+  }
   // The podium stands 17 m short of the start gantry. A wide screen's camera
   // stays this side of it; an upright screen's stands further back and would
   // look back through it, the banner and the lights across the title and the

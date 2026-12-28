@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { nightSkyMaterial, nightClock, buildBridge, BRIDGE_START, BRIDGE_END } from './night.js';
 import { ROAD_HALF, sandTexture, checkerTexture } from './track.js';
 import { mulberry32, makeNoise2D, fbm, smoothstep, lerp, makeCanvas, TAU } from './util.js';
 import { buildCrowd } from './crowd.js';
@@ -59,7 +60,12 @@ export function buildSky(scene, renderer) {
   }));
   background.renderOrder = 100;
   background.frustumCulled = false;
-  scene.add(background);
+  const night = new THREE.Mesh(dome.geometry, nightSkyMaterial(background.material.vertexShader));
+  night.frustumCulled = false;
+  night.renderOrder = background.renderOrder;
+  night.visible = false;
+  sky.updateNight = nightClock(night.material.uniforms);
+  scene.add(background, night);
   // Reflections come from a simple painted sky rather than the physical one:
   // the real sun is thousands of times brighter than the sky and would turn
   // every glossy car into a white blob.
@@ -87,7 +93,6 @@ export function buildSky(scene, renderer) {
     sunBall.position.copy(sunDir).multiplyScalar(45);
     envScene.add(sunBall);
     scene.environment = pmrem.fromScene(envScene, 0, 0.1, 100).texture;
-    scene.environmentIntensity = 0.55;
     pmrem.dispose();
     envScene.children.forEach(o => { o.geometry.dispose(); o.material.dispose(); });
   };
@@ -114,6 +119,14 @@ export function buildSky(scene, renderer) {
     sun.shadow.dispose();
   };
   sky.setTheme = (theme) => {
+    sky.updateNight(0, null);
+    night.visible = !!theme.night;
+    background.visible = !night.visible;
+    scene.environmentIntensity = night.visible ? 0.21 : 0.55;
+    sun.color.set(theme.night ? 0x99bbff : 0xffdcae);
+    sun.intensity = theme.night ? 2.15 : 3.4;
+    hemi.color.set(theme.night ? 0x829cff : 0xcfe2ff);
+    scene.fog.far = theme.night ? 1650 : 2600;
     scene.fog.color.set(theme.fog);
     hemi.groundColor.set(theme.hemiGround);
   };
@@ -204,6 +217,9 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null, pit
   const outside = (s, f = track.sample(s, F)) =>
     f.side.x * (f.pos.x - centre.x) + f.side.z * (f.pos.z - centre.z) > 0 ? 1 : -1;
   const speedway = !!theme.speedway;
+  if (theme.night) world.updateBridge = buildBridge(scene, track);
+  const inRavine = q => theme.night && q.d < 84 && q.i * track.ds > BRIDGE_START - 24
+    && q.i * track.ds < BRIDGE_END + 24;
 
   // ------------------------------------------------------------ ground maths
   const n = track.n;
@@ -256,19 +272,25 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null, pit
   };
   const BANK_END = ROAD_HALF + 9;
   const FAR = 130; // from here on out the ground is the natural land alone
+  // Cut a ravine under the deck, tapering into both abutments.
+  function groundY(q, height) {
+    const s = q.i * track.ds;
+    const depth = theme.night ? 36 * smoothstep(BRIDGE_START - 15, BRIDGE_START + 50, s)
+      * (1 - smoothstep(BRIDGE_END - 50, BRIDGE_END + 15, s)) * (1 - smoothstep(28, 74, q.d)) : 0;
+    return lerp(q.y - 1.5, height, smoothstep(BANK_END, FAR, q.d)) - depth;
+  }
   const terrainY = (x, z, height = natural(x, z)) => {
     // Most of the land is far outside the box round the track: no need to look
     // for the nearest piece of road (the slow part) to know it is over FAR away.
     if (x < bx0 - FAR || x > bx1 + FAR || z < bz0 - FAR || z > bz1 + FAR) return height;
-    const q = nearest(x, z);
-    return lerp(q.y - 1.5, height, smoothstep(BANK_END, FAR, q.d));
+    return groundY(nearest(x, z), height);
   };
   // Height of whatever you would stand on at (x, z): shoulder, bank or terrain.
   const surfaceY = (x, z, q = nearest(x, z)) => {
     const d = q.d, y = q.y;
     if (d <= ROAD_HALF + 5.5) return y - 0.04;
     const bank = y - 0.04 - (1.76 * (d - ROAD_HALF - 5.5)) / 7;
-    const ter = lerp(y - 1.5, natural(x, z), smoothstep(BANK_END, 130, d));
+    const ter = groundY(q, natural(x, z));
     return d <= ROAD_HALF + 12.5 ? Math.max(bank, ter) : ter;
   };
   world.surfaceY = surfaceY;
@@ -449,7 +471,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null, pit
     if (q.d < dMin - 0.5) return false; // would land on another piece of track
     if (keepOut.some((k) => Math.hypot(x - k.x, z - k.z) < k.r)) return false;
     obj.position.set(x, surfaceY(x, z, q) - sink, z);
-    if (cleared.some((k) => Math.hypot(x - k.x, z - k.z) < k.r)) obj.visible = false; // where the pit lane or a grandstand is
+    if (inRavine(q) || cleared.some((k) => Math.hypot(x - k.x, z - k.z) < k.r)) obj.visible = false;
     obj.rotation.y = rnd() * TAU;
     return true;
   }
@@ -612,8 +634,8 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null, pit
       color.set(hex);
       colors.push(color.r, color.g, color.b);
     };
-    const root = dry ? '#88603c' : theme.snow ? '#536f7a' : '#346722';
-    const tip = dry ? '#ffcf67' : theme.snow ? '#f6ffff' : '#aadf55';
+    const root = theme.night ? '#392848' : dry ? '#88603c' : theme.snow ? '#536f7a' : '#346722';
+    const tip = theme.night ? '#a574a6' : dry ? '#ffcf67' : theme.snow ? '#f6ffff' : '#aadf55';
     for (let i = 0; i < 17; i++) {
       const a = i * 2.4, r = random() * 0.48;
       const x = Math.sin(a) * r, z = Math.cos(a) * r;
@@ -633,7 +655,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null, pit
       const d = ROAD_HALF + 4.8 + random() * 7;
       const x = F.pos.x + F.side.x * side * d, z = F.pos.z + F.side.z * side * d;
       const q = nearest(x, z);
-      if (q.d < ROAD_HALF + 4.5) return false;
+      if (q.d < ROAD_HALF + 4.5 || inRavine(q)) return false;
       if (keepOut.some(k => Math.hypot(x - k.x, z - k.z) < k.r) ||
           cleared.some(k => Math.hypot(x - k.x, z - k.z) < k.r)) return false;
       o.position.set(x, surfaceY(x, z, q) - 0.09, z);
@@ -651,13 +673,17 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null, pit
     const map = new THREE.CanvasTexture(c);
     map.colorSpace = THREE.SRGBColorSpace;
     const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.5 });
+    if (theme.night) {
+      mat.emissiveMap = map;
+      mat.emissive.set(0xffb075);
+    }
     const count = Math.floor(track.length / 22) * 2;
     scatter(geo, mat, count, (o, i) => {
       const s = Math.floor(i / 2) * 22 + 11;
       const side = i % 2 ? -1 : 1;
       track.sample(s, F);
       o.position.copy(F.pos).addScaledVector(F.side, side * (ROAD_HALF + 2.2));
-      if (inLane(s, side)) o.visible = false; // out of the pit lane (its turn is kept, so the colours fall the same)
+      if (inLane(s, side) || (theme.night && s >= BRIDGE_START && s <= BRIDGE_END)) o.visible = false;
       o.rotation.y = Math.atan2(F.tan.x, F.tan.z);
     }, { colors: ['#ffffff', '#ffd23c'] });
   }
@@ -973,7 +999,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null, pit
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       geo.computeVertexNormals();
       const g = new THREE.Group();
-      const env = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, fog: false }));
+      const env = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, fog: !!theme.night }));
       env.scale.setScalar(14);
       g.add(env);
       const basket = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.8, 3.4), basketMat);
@@ -989,7 +1015,7 @@ export function buildWorld(scene, track, theme, { keepOut = [], lane = null, pit
   }
 
   // ------------------------------------------------------------ clouds
-  {
+  if (!theme.night) {
     const geo = new THREE.IcosahedronGeometry(1, 1);
     const mat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
     // Warm shaded undersides and sunlit edges. The puffs never rotate.
