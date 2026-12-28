@@ -1,11 +1,11 @@
 BufferGeometryUtils-_1Z6tTvy.js
 GLTFLoader-CMfKG_Nv.js
 bigboy-C1gy32On.glb
-environment-C-wYdcaC.js
-environment-DeLnleC0.js
+environment-CX4o8ig8.js
+environment-d4LiGyF_.js
 extract-GMo2oAhd.js
-main-BLGQHw3B.js
-main-CL--nQQ2.css
+main-C6IS2pfk.js
+main-CLc_ltZk.css
 materials-D6GmbAL3.js
 meshopt_decoder.module-DXTYc6wn.js
 mohawk-MOBZWBGl.glb
