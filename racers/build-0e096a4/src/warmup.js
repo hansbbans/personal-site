@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bridgeMaterial, bridgeUniforms } from './night.js';
 import { Snowfall } from './effects.js';
 import { flagMaterial } from './speedway.js';
 import { lightScenery } from './lighting.js';
@@ -28,6 +29,11 @@ export function themeSamples() {
   sample({ alphaMap: white, alphaTest: 0.35, side: THREE.DoubleSide, metalness: 0.6 }); // fence
   sample(flagMaterial(), true, true);
   sample({ map: white, emissiveMap: white, roughness: 0.5 }, true); // hairpins
+  sample({ map: white, emissiveMap: white, roughness: 0.5 }, true, true); // night reflectors
+  const bridge = bridgeUniforms();
+  plane.setAttribute('lamp', new THREE.BufferAttribute(new Float32Array(12), 3));
+  sample(bridgeMaterial(false, bridge));
+  sample(bridgeMaterial(true, bridge));
   group.add(new Snowfall(1).mesh);
   return group;
 }

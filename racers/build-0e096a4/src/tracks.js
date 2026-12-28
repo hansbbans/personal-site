@@ -110,6 +110,13 @@ export const THEMES = {
   },
 };
 
+THEMES.canyon = {
+  ...THEMES.desert, night: true,
+  ground: ['#62518b', '#986084', '#443765'], shoulder: 0x8778a4,
+  mesa: ['#563967', '#9d5575', '#663861', '#bc6782', '#7a4c83'],
+  fog: 0x5657a0, hemiGround: 0x775993,
+};
+
 export const TRACKS = [
   {
     id: 'valley',
@@ -162,7 +169,7 @@ export const TRACKS = [
   {
     id: 'snake',
     name: 'Wiggle Canyon',
-    theme: 'desert',
+    theme: 'canyon',
     points: [
       [0, 0, 0], [0, 0, 180], [0, 1, 345], [45, 3, 480], [165, 5, 547.5], [300, 6, 517.5],
       [367.5, 8, 405], [465, 4, 240], [375, 10, 45], [285, 4, -135], [375, 9, -315], [450, 3, -450],
