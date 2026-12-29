@@ -7,9 +7,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#1a1220">
 <title>Vroom Valley Grand Prix</title>
-<link rel="stylesheet" href="build-0e096a4/style.css">
+<link rel="stylesheet" href="build-1eda0be/style.css">
 <script type="importmap">
-{ "imports": { "three": "./build-0e096a4/lib/three/core/three.module.js", "three/addons/": "./build-0e096a4/lib/three/examples/jsm/" } }
+{ "imports": { "three": "./build-1eda0be/lib/three/core/three.module.js", "three/addons/": "./build-1eda0be/lib/three/examples/jsm/" } }
 </script>
 </head>
 <body>
@@ -70,11 +70,13 @@
 
 <div id="finish" class="screen hidden">
   <div class="fin-head">
+    <div id="finWinner" class="hidden"></div>
     <div class="fin-top">You finished</div>
     <div class="fin-row"><span id="finMedal">🏆</span><span id="finPlace">1st!</span></div>
     <div id="finPts" class="hidden"></div>
   </div>
   <div id="board" class="hidden" aria-label="Johan Cup points"></div>
+  <div id="standings" class="hidden" aria-label="Final standings"></div>
   <div class="fin-btns">
     <button id="again" class="bigbtn">Race Again</button>
     <button id="pick" class="smallbtn">Pick a Racer</button>
@@ -97,6 +99,6 @@
 
 <button id="view" aria-label="Race through the car’s eyes">🚗</button>
 <button id="mute" aria-label="Sound on or off">🔊</button>
-<script type="module" src="build-0e096a4/src/main.js"></script>
+<script type="module" src="build-1eda0be/src/main.js"></script>
 </body>
 </html>

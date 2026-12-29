@@ -359,7 +359,9 @@ export class Ceremony {
 
   // The podium and trophy live as long as the cars. Reuse their GPU resources
   // even when a different racer wins the next cup on another circuit.
-  reset(track, s, order, winner, colors, height = 0) {
+  // Pass { trophy: false } for a single-race podium (steps + carpet, no Johan Cup).
+  reset(track, s, order, winner, colors, height = 0, { trophy = true } = {}) {
+    this.trophy = trophy;
     this.rest.y = STEPS[0].h + Math.max(2.3, height + 0.22);
     colors?.forEach((color, i) => {
       const gem = this.cup.userData.gems[i];
@@ -369,13 +371,17 @@ export class Ceremony {
     this.s = s;
     this.order = order;
     this.t = 0;
-    this.landed = false;
+    this.landed = !trophy;
     this.frame = track.sample(s, Track.frame());
     const f = this.frame;
     this.group.position.copy(f.pos);
     this.group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.side, f.up, f.tan));
     this.cup.rotation.y = this.beam.rotation.y = 0;
-    if (winner) plaqueTexture('JOHAN CUP', winner.name, winner.color, this.cup.userData.plaque);
+    this.cup.visible = trophy;
+    this.halo.visible = trophy;
+    this.pool.visible = trophy;
+    this.beam.visible = false;
+    if (winner && trophy) plaqueTexture('JOHAN CUP', winner.name, winner.color, this.cup.userData.plaque);
     this.update(0, 0);
   }
 
@@ -395,7 +401,7 @@ export class Ceremony {
 
   // After the cars move, carry the cup up with the champion's hop.
   liftCup(lift) {
-    if (!this.landed) return;
+    if (!this.trophy || !this.landed) return;
     this.cup.position.y += lift;
     this.halo.position.y += lift;
   }
@@ -403,6 +409,7 @@ export class Ceremony {
   // Returns true on the frame the cup lands on the champion.
   update(dt, time) {
     this.t += dt;
+    if (!this.trophy) return false;
     const t = this.t;
     let landedNow = false;
     if (t < T_LAND) {
