@@ -17,6 +17,12 @@ export function placesFrom(cars) {
   return places;
 }
 
+// Full finishing standings, 1st to last: [{ index, place }].
+export function standingsFrom(cars) {
+  const places = placesFrom(cars);
+  return places.map((place, index) => ({ index, place })).sort((a, b) => a.place - b.place);
+}
+
 // Which tracks are in the cup: the ones picked, in the usual track order.
 // Anything odd (nothing saved, an old or unknown id, none at all) means every track.
 export function cleanCupTracks(picked, allIds) {

@@ -117,15 +117,28 @@ export class AudioSys {
     const c = this.ctx;
     return !!c && (c.state === 'running' || c.currentTime === 0);
   }
+  // Safari can route Web Audio through the iPad's Silent Mode even with a
+  // running context. Request media playback only while the game has sound on.
+  _syncSession() {
+    try {
+      const session = globalThis.window?.navigator?.audioSession;
+      const type = this.muted || this.hidden ? 'auto' : 'playback';
+      if (session && session.type !== type) session.type = type;
+    } catch { /* Session control is optional. Keep Web Audio working without it. */ }
+  }
   // Must be called from a tap or key press: browsers block sound until then.
   ensure(engineCount = 6) {
+    if (this.hidden) return;
     if (this.ctx) {
-      if (this.hidden) return;
-      if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume(); // suspended, or interrupted (iPad after a lock)
+      if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
+        this._syncSession();
+        this.ctx.resume()?.catch?.(() => {}); // a later tap can retry after an interruption
+      }
       return;
     }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
+    this._syncSession();
     const ctx = (this.ctx = new AC());
     this.master = ctx.createGain();
     this.master.gain.value = this._level();
@@ -164,13 +177,14 @@ export class AudioSys {
         if (this.musicOn && !this.musicSrc) this.playMusicFrom((ctx.currentTime - this.musicT0) % this.musicEnd);
       })
       .catch(() => {});
-    if (ctx.state !== 'running') ctx.resume();
+    if (ctx.state !== 'running') ctx.resume()?.catch?.(() => {});
   }
   // Switching to another tab or app: browsers keep a Web Audio context playing in
   // the background (the soundtrack loops forever), so pause it and pick up on return.
   setHidden(hidden) {
     this.hidden = hidden;
     if (!this.ctx || this.ctx.state === 'closed') return;
+    this._syncSession();
     (hidden ? this.ctx.suspend() : this.ctx.resume())?.catch?.(() => {});
   }
   noiseSource() {
@@ -185,7 +199,9 @@ export class AudioSys {
   }
   setMuted(m) {
     this.muted = m;
-    if (this.ctx) this.master.gain.setTargetAtTime(this._level(), this.ctx.currentTime, 0.03);
+    if (!this.ctx) return;
+    this._syncSession();
+    this.master.gain.setTargetAtTime(this._level(), this.ctx.currentTime, 0.03);
   }
   setDucked(d) {
     if (d === this.ducked) return;
