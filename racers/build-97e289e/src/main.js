@@ -15,7 +15,7 @@ import { Race, PLAYER_VMAX, BOOST_V, START_S, MUD_SLIP_TIME, lapStatus } from '.
 import { AudioSys, musicLevel } from './audio.js';
 import { Announcer } from './announcer.js';
 import { Commentator, allLines, linesFor, cupWinLines } from './commentary.js';
-import { Circuit, placesFrom, cleanCupTracks, toggleCupTrack } from './circuit.js';
+import { Circuit, placesFrom, standingsFrom, cleanCupTracks, toggleCupTrack } from './circuit.js';
 import { Ceremony } from './trophy.js';
 import { Particles, Confetti, Snowfall } from './effects.js';
 import { clamp, lerp, damp, smoothstep, ordinalSuffix } from './util.js';
@@ -253,7 +253,9 @@ const G = {
   mode: (params.get('mode') || saved.mode) === 'cup' ? 'cup' : 'single',
   cupTracks: cleanCupTracks(saved.cupTracks, TRACKS.map((t) => t.id)), // the tracks in the cup, in race order
   cup: null, // the Johan Cup under way (a Circuit), or null
-  ceremony: null, // the prize-giving at the end of the cup
+  ceremony: null, // the podium (single-race finish or the prize-giving at the end of the cup)
+  finishOrder: null, // car indices in finishing order (1st to last) for a single race
+  finishFade: false, // brief fade into the single-race podium
   board: null, // the points table on the finish screen, while it animates
   fireworkAt: 0,
 };
@@ -397,11 +399,15 @@ function updateCamera(dt) {
   } else if (G.state === 'cup') {
     ceremonyPose(want, dt);
   } else if (G.state === 'finish') {
-    G.orbit += dt * 0.42;
-    const a = G.orbit, r = 7.4 * portraitWiden();
-    playerCar.worldPoint(Math.sin(a) * r, 2.1 + Math.sin(a * 0.5) * 0.7, -Math.cos(a) * r, want.pos);
-    playerCar.worldPoint(0, 0.8, 0.2, want.look);
-    want.fov = 46;
+    if (G.ceremony) {
+      racePodiumPose(want, dt);
+    } else {
+      G.orbit += dt * 0.42;
+      const a = G.orbit, r = 7.4 * portraitWiden();
+      playerCar.worldPoint(Math.sin(a) * r, 2.1 + Math.sin(a * 0.5) * 0.7, -Math.cos(a) * r, want.pos);
+      playerCar.worldPoint(0, 0.8, 0.2, want.look);
+      want.fov = 46;
+    }
   }
   if (blendT < 1) {
     blendT = Math.min(1, blendT + dt / blendDur);
@@ -457,6 +463,39 @@ function ceremonyPose(out, dt) {
   out.fov = 46;
 }
 
+// Single-race podium camera: frame all three podium steps clearly alongside the
+// full standings card (shifted slightly left on wide screens, lifted into the
+// upper half on upright screens).
+function racePodiumPose(out, dt) {
+  const c = G.ceremony, f = c.frame;
+  G.orbit += dt;
+  const wide = portraitWiden();
+  const fov = 44;
+  if (camera.aspect >= 1.1) {
+    const dist = 15.2;
+    const az = Math.sin(G.orbit * 0.25) * 0.26;
+    const shift = clamp((camera.aspect - 1.05) * 3.8, 0, 2.6);
+    const across = Math.sin(az) * dist * 0.8 + shift * 0.65;
+    const ahead = Math.sqrt(Math.max(1, dist * dist - (Math.sin(az) * dist * 0.8) ** 2));
+    out.pos.copy(f.pos).addScaledVector(f.tan, ahead).addScaledVector(f.side, across);
+    out.pos.y += 3.5;
+    out.look.copy(f.pos).addScaledVector(f.side, shift);
+    out.look.y += 1.9;
+  } else {
+    const dist = 15.6 * wide;
+    const az = Math.sin(G.orbit * 0.22) * 0.24;
+    const across = Math.sin(az) * dist * 0.45;
+    const ahead = Math.sqrt(Math.max(1, dist * dist - across * across));
+    out.pos.copy(f.pos).addScaledVector(f.tan, ahead).addScaledVector(f.side, across);
+    out.pos.y += 4.0;
+    const halfH = dist * Math.tan(THREE.MathUtils.degToRad(fov / 2));
+    const liftFrac = clamp((1.1 - camera.aspect) * 0.52, 0, 0.28);
+    out.look.copy(f.pos);
+    out.look.y += 1.9 - liftFrac * halfH;
+  }
+  out.fov = fov;
+}
+
 // ------------------------------------------------------------------ flow
 const T_DOLLY = 3.2; // camera slides along the grid
 const T_SWOOP = 1.7; // camera flies round behind the player
@@ -464,7 +503,7 @@ const T_COUNT = 0.95; // seconds per countdown number
 const T_PANEL = 1.4; // the finish screen comes up this long after the flag
 const ui = {
   select: $('select'), hud: $('hud'), count: $('count'), touch: $('touch'), finish: $('finish'), cupScreen: $('cupScreen'),
-  board: $('board'), finPts: $('finPts'), cupChip: $('cupChip'), again: $('again'),
+  board: $('board'), standings: $('standings'), finWinner: $('finWinner'), finPts: $('finPts'), cupChip: $('cupChip'), again: $('again'),
   carName: $('carName'), placeNum: $('placeNum'), placeSuf: $('placeSuf'), place: $('place'),
   lap: $('lap'), lapNum: $('lapNum'), lapTotal: $('lapTotal'), speedFill: $('speedFill'), speedNum: $('speedNum'), hint: $('hint'), banner: $('banner'),
   finPlace: $('finPlace'), finMedal: $('finMedal'), fade: $('fade'), speedo: $('speedo'),
@@ -642,19 +681,24 @@ function chooseLaps(n) {
   saveOptions();
 }
 
-function setName() {
-  const spec = cars[G.sel].spec;
+function paintName(el, spec) {
   if (spec.livery === 'rainbow') {
-    // one colour a letter
-    ui.carName.replaceChildren(...[...spec.name].map((ch, i) => {
+    el.replaceChildren(...[...spec.name].map((ch, i) => {
       const span = document.createElement('span');
       span.textContent = ch;
       span.style.color = RAINBOW[i % RAINBOW.length];
       return span;
     }));
-  } else ui.carName.textContent = spec.name;
+  } else {
+    el.textContent = spec.name;
+    el.style.color = spec.textColor ?? spec.color;
+  }
+}
+
+function setName() {
+  const spec = cars[G.sel].spec;
+  paintName(ui.carName, spec);
   $('pickLabel').textContent = spec.label ?? 'Pick your racer!';
-  ui.carName.style.color = spec.textColor ?? spec.color;
   ui.carName.classList.toggle('long', spec.name.length > 8);
   ui.carName.classList.remove('pop');
   void ui.carName.offsetWidth;
@@ -691,7 +735,12 @@ function showSelect() {
   G.t = 0;
   G.race = null;
   G.cup = null;
+  G.finishOrder = null;
+  G.finishFade = false;
+  if (!G.switching) ui.fade.classList.remove('on');
   endCeremony();
+  ui.finish.classList.remove('cup');
+  ui.finish.classList.remove('single');
   markOptions();
   if (!audio.musicOn) audio.startMusic(); // the song plays on the pick screen; one already playing carries on
   G.com = null;
@@ -702,6 +751,7 @@ function showSelect() {
   G.mud.fill(0); // washed for the line-up (mud only wears off while racing)
   if (level.pitBox) level.pitBox.clear();
   document.body.classList.remove('racing');
+  document.body.classList.remove('podium');
   show(ui.select, true); show(ui.hud, false); show(ui.count, false); show(ui.touch, false); show(ui.finish, false); show(ui.cupScreen, false);
   world.setLights('off');
   blendT = 1;
@@ -742,6 +792,11 @@ function startGrid(glide = G.state === 'select') {
   G.lapShown = 1;
   G.idle = 0;
   G.finishPanel = false;
+  G.finishOrder = null;
+  G.finishFade = false;
+  if (!G.switching) ui.fade.classList.remove('on');
+  ui.finish.classList.remove('cup');
+  ui.finish.classList.remove('single');
   G.camLat = laneOffset(G.sel);
   G.camY = 0;
   G.shake = 0;
@@ -749,6 +804,7 @@ function startGrid(glide = G.state === 'select') {
   G.pitch.fill(0);
   G.weave.fill(1);
   document.body.classList.add('racing');
+  document.body.classList.remove('podium');
   show(ui.select, false); show(ui.hud, false); show(ui.finish, false); show(ui.touch, false); show(ui.count, false); show(ui.cupScreen, false);
   endCeremony();
   ui.hint.classList.remove('on');
@@ -784,12 +840,16 @@ const scoreText = n => `${n} ${n === 1 ? 'point' : 'points'}!`;
 
 function finishRace() {
   const place = G.race.player.place;
+  const standings = standingsFrom(G.race.cars);
   syncLap(G.race.lapOf(G.race.player), G.race.laps, false);
   abortPit();
+  endCeremony();
   G.state = 'finish';
   G.t = 0;
   G.orbit = 0;
   G.confettiAt = 0;
+  G.finishFade = false;
+  G.finishOrder = standings.map((r) => r.index);
   letGoAll();
   show(ui.hud, false);
   show(ui.touch, false);
@@ -797,7 +857,10 @@ function finishRace() {
   ui.finPlace.textContent = `${place}${ordinalSuffix(place)}!`;
   ui.finMedal.textContent = ['🏆', '🥈', '🥉'][place - 1] || '⭐';
   ui.finish.classList.toggle('cup', !!G.cup);
+  ui.finish.classList.toggle('single', !G.cup);
   show(ui.board, !!G.cup);
+  show(ui.standings, !G.cup);
+  show(ui.finWinner, !G.cup);
   show(ui.finPts, !!G.cup);
   show(ui.cupChip, false);
   G.board = null; // a table left half way through its show (a quick tap on the last cup screen) is done with
@@ -807,10 +870,81 @@ function finishRace() {
     ui.finPts.textContent = '+' + scoreText(gained[G.sel]);
     buildBoard(gained);
     ui.again.textContent = G.cup.done ? '🏆 The Johan Cup!' : 'Next Race ▶';
-  } else ui.again.textContent = 'Race Again';
+  } else {
+    const winnerSpec = cars[G.finishOrder[0]].spec;
+    setWinnerHeading(winnerSpec);
+    buildStandings(standings);
+    ui.again.textContent = 'Race Again';
+  }
   audio.fanfare();
   audio.cheer(4.5, place <= 3 ? 0.5 : 0.35);
   camBlend(1.4);
+}
+
+function setWinnerHeading(spec) {
+  const nameEl = document.createElement('span');
+  nameEl.className = 'win-name';
+  paintName(nameEl, spec);
+  const verb = document.createElement('span');
+  verb.className = 'win-verb';
+  verb.textContent = ' wins!';
+  ui.finWinner.replaceChildren('🏆 ', nameEl, verb);
+  ui.finWinner.classList.toggle('long', spec.name.length > 10);
+}
+
+// Full final standings (1st to last) for a single race, with each car's
+// 3D portrait so even a pre-reader can spot their pick and who won.
+function buildStandings(standings) {
+  ui.standings.replaceChildren();
+  const head = document.createElement('div');
+  head.className = 'shead';
+  head.textContent = 'Final Standings';
+  ui.standings.append(head);
+  const medals = ['🥇', '🥈', '🥉'];
+  for (const { index, place } of standings) {
+    const car = cars[index], spec = car.spec;
+    const row = document.createElement('div');
+    row.className = 'srow' + (place <= 3 ? ` p${place}` : '') + (index === G.sel ? ' me' : '');
+    row.dataset.place = String(place);
+    const rk = document.createElement('span');
+    rk.className = 'srk';
+    rk.textContent = medals[place - 1] || String(place);
+    const pic = document.createElement('canvas');
+    pic.className = 'spic';
+    pic.width = 64;
+    pic.height = 48;
+    const photo = photos[car.index];
+    if (photo) pic.getContext('2d').drawImage(photo, 0, 0, pic.width, pic.height);
+    const nm = document.createElement('span');
+    nm.className = 'snm';
+    paintName(nm, spec);
+    row.append(rk, pic, nm);
+    if (index === G.sel) {
+      const tag = document.createElement('span');
+      tag.className = 'syou';
+      tag.textContent = 'YOU';
+      row.append(tag);
+    }
+    ui.standings.append(row);
+  }
+}
+
+// Put all eight racers onto the 3D podium at the end of a single race
+// (top three on the gold/silver/bronze steps, the rest beside them).
+function showRacePodium(order) {
+  const champ = order[0], spec = cars[champ].spec;
+  endCeremony();
+  G.orbit = 0;
+  podium.reset(track, START_S, order, spec, cars.map(c => c.spec.color), cars[champ].height, { trophy: false });
+  G.ceremony = podium;
+  G.ceremony.champ = champ;
+  scene.add(G.ceremony.group);
+  document.body.classList.add('podium');
+  cars.forEach((c) => { c.root.visible = true; });
+  cars[champ].hop();
+  G.revKick[champ] = 1;
+  world.setLights('off');
+  blendT = 1;
 }
 
 // Lap 2 of 3: every car makes a pit stop (pitlane.js). Yours is one take:
@@ -944,11 +1078,13 @@ function startCeremony() {
   G.ceremony = podium;
   G.ceremony.champ = champ;
   scene.add(G.ceremony.group);
+  document.body.classList.add('podium');
   G.mud.fill(0);
   cars.forEach((c) => { c.setMud(0); c.root.visible = true; });
   show(ui.hud, false); show(ui.touch, false); show(ui.finish, false); show(ui.count, false);
   show(ui.cupScreen, true);
   ui.finish.classList.remove('cup');
+  ui.finish.classList.remove('single');
   $('cupSub').textContent = 'AND THE WINNER IS…';
   const w = $('cupWinner');
   w.textContent = `${spec.name}!`;
@@ -968,6 +1104,7 @@ function startCeremony() {
   audio.cheer(3, 0.3);
 }
 function endCeremony() {
+  document.body.classList.remove('podium');
   if (!G.ceremony) return;
   scene.remove(G.ceremony.group);
   G.ceremony = null;
@@ -1459,30 +1596,31 @@ function updateCars(dt) {
   for (let i = 0; i < N; i++) {
     const car = cars[i];
     const rc = race ? race.cars[i] : null;
-    const spot = G.state === 'cup' ? G.ceremony.spot(i) : null; // on the podium
+    const spot = G.ceremony ? G.ceremony.spot(i) : null; // on the podium
+    const live = spot ? null : rc;
     // a car in the pit lane, with its stop (pitlane.js): from the call until it is back on the road
-    const stop = rc && race.inLane(rc) ? rc.pit : null;
-    const s = spot ? spot.s : rc ? rc.s : START_S;
-    const v = rc ? rc.v : 0;
+    const stop = live && race.inLane(live) ? live.pit : null;
+    const s = spot ? spot.s : live ? live.s : START_S;
+    const v = live ? live.v : 0;
     // rivals weave a little; not in the pit lane, and easing out of it and back in, not in one frame
     G.weave[i] = damp(G.weave[i], stop ? 0 : 1, 3, dt);
-    const wander = !rc || rc.isPlayer ? 0 : Math.sin(G.time * 0.55 + i * 1.7) * 0.13 * clamp(v / 25, 0, 1) * G.weave[i];
+    const wander = !live || live.isPlayer ? 0 : Math.sin(G.time * 0.55 + i * 1.7) * 0.13 * clamp(v / 25, 0, 1) * G.weave[i];
     track.sample(s, F);
     const curv = track.curvatureAt(s);
-    G.pitch[i] = damp(G.pitch[i], rc ? rc.pitch : 0, 14, dt);
+    G.pitch[i] = damp(G.pitch[i], live ? live.pitch : 0, 14, dt);
     if (spot) car.place(F, spot.lat, spot.y, 0, 0, spot.y);
     else {
-      const lat = (rc ? rc.lat : laneOffset(i)) + wander;
+      const lat = (live ? live.lat : laneOffset(i)) + wander;
       // off the road it is on the pit lane's paving, and on its marks, up on the jack
       const paving = PAVING * smoothstep(ROAD_HALF + 0.2, ROAD_HALF + 1.2, -lat);
       const lift = stop && level.pitBox ? level.pitBox.crews[stop.slot].lift : 0;
-      const y = rc ? rc.y : 0, ground = rc ? rc.ground : 0;
-      car.place(F, lat, y + paving + lift, rc ? rc.yaw : 0, G.pitch[i], ground + paving);
+      const y = live ? live.y : 0, ground = live ? live.ground : 0;
+      car.place(F, lat, y + paving + lift, live ? live.yaw : 0, G.pitch[i], ground + paving);
     }
     // mud wears off as you drive, and the crew wipe it off
     if (stop && stop.phase === 'service') G.mud[i] = Math.max(0, G.mud[i] - dt * 0.4);
-    else if (rc && (rc.inMud || rc.slipT > 0)) G.mud[i] = 1;
-    else if (G.state === 'race' || G.state === 'finish') G.mud[i] = Math.max(0, G.mud[i] - dt * 0.11);
+    else if (live && (live.inMud || live.slipT > 0)) G.mud[i] = 1;
+    else if (!spot && (G.state === 'race' || G.state === 'finish')) G.mud[i] = Math.max(0, G.mud[i] - dt * 0.11);
     car.setMud(Math.min(1, G.mud[i] * 1.4));
 
     // engine revving on the grid
@@ -1492,7 +1630,7 @@ function updateCars(dt) {
       const blip = Math.pow(Math.max(0, Math.sin(G.time * (2.3 + i * 0.37) + i * 2.1)), 4);
       const last = G.countStep >= 2 ? 0.55 : 0;
       revT = isP ? (G.input.up || G.autopilot ? 1 : 0.1 + blip * 0.45) : Math.max(last, blip * 0.9);
-    } else if (G.state === 'select' || G.state === 'cup') {
+    } else if (G.state === 'select' || G.ceremony) {
       G.revKick[i] = Math.max(0, G.revKick[i] - dt * 1.6);
       revT = G.revKick[i];
     } else if (stop && stop.phase === 'service') {
@@ -1505,27 +1643,27 @@ function updateCars(dt) {
     if (G.state === 'select') mood = i === G.sel ? 'grin' : 'calm';
     else if (spot) mood = i === G.ceremony.champ && G.ceremony.landed ? 'grin' : 'happy';
     else if (pre) mood = 'rev';
-    else if (stop) mood = stop.phase === 'service' ? 'happy' : stop.phase === 'out' ? 'fast' : rc.a < -4 ? 'brake' : 'race';
-    else if (rc) {
-      if (rc.finished) mood = 'happy';
-      else if (rc.braking || rc.slipT > 0) mood = 'brake';
-      else mood = v > PLAYER_VMAX * 0.86 || rc.air ? 'fast' : 'race';
+    else if (stop) mood = stop.phase === 'service' ? 'happy' : stop.phase === 'out' ? 'fast' : live.a < -4 ? 'brake' : 'race';
+    else if (live) {
+      if (live.finished) mood = 'happy';
+      else if (live.braking || live.slipT > 0) mood = 'brake';
+      else mood = v > PLAYER_VMAX * 0.86 || live.air ? 'fast' : 'race';
     }
     car.setMood(mood);
     if (stop) {
       car.update(dt, G.time, {
-        v, a: stop.phase === 'service' ? 0 : rc.a, latAcc: rc.latV * v * 0.03, curv: 0, steer: rc.yaw * 1.6,
-        rev: G.rev[i], braking: stop.phase !== 'out' && (rc.a < -2 || v < 1), camPos: camera.position, camDir: CAM_DIR,
+        v, a: stop.phase === 'service' ? 0 : live.a, latAcc: live.latV * v * 0.03, curv: 0, steer: live.yaw * 1.6,
+        rev: G.rev[i], braking: stop.phase !== 'out' && (live.a < -2 || v < 1), camPos: camera.position, camDir: CAM_DIR,
       });
     } else {
       car.update(dt, G.time, {
         v,
-        a: rc ? rc.a : 0,
-        latAcc: v * v * curv + (rc ? rc.latV * v * 0.025 + rc.slipYaw * v * 0.85 : 0),
+        a: live ? live.a : 0,
+        latAcc: v * v * curv + (live ? live.latV * v * 0.025 + live.slipYaw * v * 0.85 : 0),
         curv,
-        steer: rc ? rc.yaw * 1.6 : 0,
+        steer: live ? live.yaw * 1.6 : 0,
         rev: G.rev[i],
-        braking: rc ? rc.braking : false,
+        braking: live ? live.braking : false,
         camPos: camera.position,
         camDir: CAM_DIR,
       });
@@ -1535,7 +1673,7 @@ function updateCars(dt) {
 
 function updateFx(dt) {
   const race = G.race;
-  if (race && (G.state === 'race' || G.state === 'finish')) {
+  if (race && (G.state === 'race' || (G.state === 'finish' && !G.ceremony))) {
     for (let i = 0; i < N; i++) {
       const rc = race.cars[i], car = cars[i];
       if (car.root.position.distanceToSquared(camera.position) > 170 * 170) continue;
@@ -1602,10 +1740,11 @@ function updateFx(dt) {
     G.confettiAt -= dt;
     if (G.confettiAt <= 0 && G.t < 9) {
       G.confettiAt = 0.55;
-      confetti.burst(cars[G.sel].root.position, 70, 5);
+      const origin = G.ceremony ? cars[G.ceremony.champ].root.position : cars[G.sel].root.position;
+      confetti.burst(origin, 70, G.ceremony ? 6 : 5);
     }
   }
-  if (G.race && G.state === 'finish') {
+  if (G.race && G.state === 'finish' && !G.ceremony) {
     FWD.set(0, 0, 1).applyQuaternion(cars[G.sel].root.quaternion).multiplyScalar(G.race.player.v);
     confetti.update(dt, G.time, FWD);
   } else confetti.update(dt, G.time, null);
@@ -1630,7 +1769,7 @@ function updateAudio() {
     camera.updateProjectionMatrix();
     return;
   }
-  if (G.state === 'select' || G.state === 'loading' || G.state === 'cup') {
+  if (G.state === 'select' || G.state === 'loading' || G.state === 'cup' || G.ceremony) {
       rpm = 0.16 + G.rev[i] * 0.6;
       throttle = G.rev[i];
       vol = (isP ? 0.2 : 0.07) + G.rev[i] * 0.25;
@@ -1737,7 +1876,7 @@ function update(dt) {
     if (G.state === 'race' && G.race.player.banked && G.race.player.boostT <= 0) useBank();
   }
   if (G.state === 'grid') updateGrid();
-  if (G.race && (G.state === 'race' || G.state === 'finish')) {
+  if (G.race && (G.state === 'race' || (G.state === 'finish' && !G.ceremony))) {
     // fixed small steps keep the race identical at any frame rate (in the pit
     // lane the race drives for you: the keys do nothing there)
     let left = dt;
@@ -1771,12 +1910,27 @@ function update(dt) {
   for (const w of level.walls) w.update(dt);
   level.branches.forEach((b, k) => b.update(dt, G.time, G.race ? G.race.branches[k] : null));
   if (level.ring) level.ring.update(dt, G.time);
+  if (G.state === 'finish' && !G.cup && !G.finishPanel && !G.finishFade && G.t > T_PANEL - 0.22) {
+    G.finishFade = true;
+    ui.fade.classList.add('on');
+  }
   if (G.state === 'finish' && !G.finishPanel && G.t > T_PANEL) {
     G.finishPanel = true;
+    if (!G.cup && G.finishOrder) {
+      showRacePodium(G.finishOrder);
+      if (G.finishFade) {
+        G.finishFade = false;
+        requestAnimationFrame(() => { if (!G.switching) ui.fade.classList.remove('on'); });
+      }
+    }
     show(ui.finish, true);
   }
   updateBoard();
   if (G.state === 'cup') updateCeremony(dt);
+  else if (G.state === 'finish' && G.ceremony) {
+    G.ceremony.update(dt, G.time);
+    if (Math.random() < dt * 1.4) cars[G.ceremony.order[Math.floor(Math.random() * 3)]].hop();
+  }
   updateCars(dt);
   if (G.ceremony) G.ceremony.liftCup(cars[G.ceremony.champ].lift);
   updateCamera(dt);
@@ -1795,8 +1949,8 @@ function update(dt) {
   // The podium stands 17 m short of the start gantry. A wide screen's camera
   // stays this side of it; an upright screen's stands further back and would
   // look back through it, the banner and the lights across the title and the
-  // cup as it flies down. So the gantry is put away for the prize-giving.
-  world.gantry.visible = G.state !== 'cup';
+  // cup as it flies down. So the gantry is put away whenever the podium is up.
+  world.gantry.visible = !G.ceremony;
   frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   wheels.update(frustum);
   world.update(dt, G.time, excite, camera.position, frustum);
