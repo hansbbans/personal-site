@@ -4,8 +4,8 @@ bigboy-C1gy32On.glb
 environment-CX4o8ig8.js
 environment-d4LiGyF_.js
 extract-oVhI0j3b.js
-main-CLc_ltZk.css
-main-KnQcEsZW.js
+main-CtI8Bry0.js
+main-h-PFyvfG.css
 materials-D6GmbAL3.js
 meshopt_decoder.module-DXTYc6wn.js
 mohawk-MOBZWBGl.glb
